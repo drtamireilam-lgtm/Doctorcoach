@@ -273,7 +273,7 @@ export function authPage({signout,returnTo,english,isolatedStaging=false,logoutC
  <p id="intro">${labels.intro}</p><section id="social-signin" aria-label="${english?'Google and Apple sign-in':'כניסה באמצעות Google ו־Apple'}"><button type="button" id="oauth-google" class="secondary" disabled aria-describedby="oauth-google-state">${oauthLabels.google}</button><small id="oauth-google-state">${oauthLabels.checking}</small><button type="button" id="oauth-apple" class="secondary" disabled aria-describedby="oauth-apple-state">${oauthLabels.apple}</button><small id="oauth-apple-state">${oauthLabels.checking}</small><p id="oauth-status" role="status" aria-live="polite"></p><button id="retry-providers" hidden type="button" class="secondary" aria-describedby="oauth-status">${english?'Check sign-in options again':'בדיקה חוזרת של אפשרויות הכניסה'}</button><p>${oauthLabels.or}</p></section>
  <form id="email-form"><label>${labels.email}<input name="email" type="email" autocomplete="email" dir="ltr" required maxlength="254"></label><button id="send-code">${labels.send}</button></form>
  <button id="existing-code" hidden type="button" class="secondary" aria-describedby="message">${english?'Use a code I already received':'כניסה עם קוד שכבר קיבלתי'}</button>
- <form id="code-form" hidden><p id="code-message" role="status" aria-live="polite" aria-atomic="true"></p><label>${labels.code}<input name="code" aria-describedby="code-message" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]{6,8}" dir="ltr" required></label><button>${labels.verify}</button><button type="button" id="resend" class="secondary">${labels.resend}</button><p id="resend-state" role="timer" aria-live="off"></p><button type="button" id="switch-email" class="secondary">${labels.switchEmail}</button></form>
+ <form id="code-form" hidden><p id="code-message" role="status" aria-live="polite" aria-atomic="true"></p><label>${labels.code}<input name="code" aria-describedby="code-message" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]{6,8}" dir="ltr" required></label><button id="verify-code">${labels.verify}</button><button type="button" id="resend" class="secondary">${labels.resend}</button><p id="resend-state" role="timer" aria-live="off"></p><button type="button" id="switch-email" class="secondary">${labels.switchEmail}</button></form>
  <section id="account" hidden aria-labelledby="account-title"><h2 id="account-title" tabindex="-1">${labels.accountTitle}</h2><p>${labels.accountNote}</p>${isolatedStaging?'':`<h3>${labels.old}</h3><ol>${labels.steps.map(s=>`<li>${s}</li>`).join('')}</ol><button id="start">${labels.start}</button><p id="not-ready" class="notice" hidden>${labels.notReady} <a href="https://doctorcoach.dr-tamireilam.chatgpt.site/">${labels.oldApp}</a></p>`}<details${isolatedStaging?' open':''}><summary>${labels.new}</summary><p>${labels.newWarning}</p><p id="new-closed" hidden>${labels.newClosed}</p><form id="new-form" hidden><p id="registration-email" dir="ltr"></p><label><input type="checkbox" name="confirmed" required class="checkbox">${labels.newConfirm}</label><button>${labels.create}</button></form></details><button id="account-signout" class="secondary">${labels.switchEmail}</button></section>
  <section id="review" hidden aria-labelledby="review-title"><h2 id="review-title" tabindex="-1">${labels.review}</h2><dl><dt>${labels.existing}</dt><dd id="existing-email" dir="ltr"></dd><dt>${labels.destination}</dt><dd id="destination-email" dir="ltr"></dd></dl><form id="link-form"><label><input type="checkbox" name="confirmed" required class="checkbox">${labels.confirm}</label><button>${labels.link}</button></form></section><button id="restart" class="secondary" hidden>${labels.restart}</button>`}
  <footer><a href="${escape(returnTo)}">${labels.cancel}</a><a href="/auth/${signout?'signout':'signin'}?lang=${english?'he':'en'}&amp;return_to=${escape(encodeURIComponent(returnTo))}" id="signin-language" lang="${english?'he':'en'}">${english?'עברית':'English'}</a></footer></main><script nonce="${nonce}">
@@ -628,9 +628,7 @@ export function authPage({signout,returnTo,english,isolatedStaging=false,logoutC
  }));
  // Validate the full insertion. A native maxlength can silently turn a longer
  // paste into a valid prefix before this handler sees it.
- function normalizeCode(e){
-  const field=e.target;
-  if(field.name!=='code'||e.isComposing)return;
+ function normalizeCode(field){
   // A copied code can have a single outer bidi isolate. Keep embedded
   // controls and overrides invalid. Map only decimal glyphs, never a numeric
   // value that could lose leading zeroes or accept unrelated symbols.
@@ -644,7 +642,12 @@ export function authPage({signout,returnTo,english,isolatedStaging=false,logoutC
   if(/^[0-9]{6,8}$/.test(digits)&&digits!==field.value)field.value=digits;
  }
  // Autofill and IMEs can commit without a final non-composing input event.
- for(const event of ['input','change','compositionend'])el('code-form')?.addEventListener(event,normalizeCode);
+ for(const event of ['input','change','compositionend'])el('code-form')?.addEventListener(event,e=>{
+  if(e.target.name==='code'&&!e.isComposing)normalizeCode(e.target);
+ });
+ // Silent autofill may skip all three events. Default button activation
+ // (including Enter) precedes native pattern validation and submit.
+ el('verify-code')?.addEventListener('click',()=>normalizeCode(el('code-form').elements.namedItem('code')));
  el('code-form')?.addEventListener('submit',e=>submitField(e,'code',async(code,release)=>{
   if(!challengeContext)return;
   const receipt=await emailAction('/auth/verify',{code,challengeContext});

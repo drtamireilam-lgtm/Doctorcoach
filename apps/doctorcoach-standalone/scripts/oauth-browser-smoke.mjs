@@ -143,19 +143,27 @@ try{
    assert.equal(await code.inputValue(),expected);
    assert.equal(await code.evaluate(el=>el.validity.valid),true);
   }
+  // Simulate a password manager setting .value without any edit events.
+  const silentFill=value=>code.evaluate((field,text)=>{field.value=text;return field.validity.patternMismatch;},value);
+  assert.equal(await silentFill('０１２-３４５６７８'),true);
+  await page.locator('#verify-code').click();
+  assert.equal(await code.inputValue(),'０１２-３４５６７８');
+  assert.equal(await code.evaluate(field=>field.validity.patternMismatch),true);
+  assert.equal(await silentFill(lang==='he'?'\u2067٠٩٨ ٧٦٥\u2069':'０９８\u2011７６５'),true);
   assert.deepEqual(requests,['send']);
-  await page.locator('#code-form button').first().click();
+  if(lang==='he')await page.locator('#verify-code').click();
+  else await code.press('Enter');
   await feedback.filter({hasText:lang==='he'?'הקוד שגוי':'incorrect'}).waitFor();
   assert.ok(await inView(feedback)&&await inView(code),lang+' rejection and code field in view');
   await page.locator('#switch-email').click();
   assert.equal(await feedback.count(),0);
   assert.equal(await code.inputValue(),'');
   assert.equal(await page.locator('[name=email]').evaluate(el=>el===document.activeElement),true);
-  assert.deepEqual(requests,['send',{code:'01234567',challengeContext:'test-form'}]);
+  assert.deepEqual(requests,['send',{code:'098765',challengeContext:'test-form'}]);
   await page.unroute('**/auth/send');
   await page.unroute('**/auth/verify');
  }
- checks.push('HE/EN email codes retain leading zeros, reject overlength input and require confirmation. Feedback stays in view at 320 × 568 and clears on email switch');
+ checks.push('HE/EN email codes retain leading zeros, reject overlength input and confirm silent autofill by button or Enter. Feedback stays in view at 320 × 568 and clears on email switch');
  for(const lang of ['he','en']){
   let statuses=0,pending=0;
   const actions=[],email='mobile@example.test';

@@ -3666,3 +3666,28 @@ for(const english of [false,true])for(const stage of ['verify','verify check','r
   assert.deepEqual(page.redirects,[]);
  });
 }
+
+for(const english of [false,true])test('silent code autofill is normalized before native validation '+(english?'EN':'HE'),async()=>{
+ const responses={'/auth/send':{sent:true,challengeContext:'mine'},'/auth/verify':{authenticated:true,linked:true}};
+ const page=await ui({english,responses,search:'?fresh=1',isolatedStaging:true});
+ await page.event('email-form','submit');
+ const field=page.nodes.get('code-form').fields.code;
+ field.name='code';
+ const verify=page.nodes.get('verify-code');
+ const requests=()=>page.calls.filter(([path])=>path==='/auth/verify');
+ // Assign the value without input/change events. The browser checks the
+ // pattern after button activation and before dispatching submit.
+ for(const raw of ['012-345678','۰۱۲--۳۴۵','012\u202e345','０１２３４','012X345']){
+  field.value=raw;
+  verify?.listeners.click?.({target:verify});
+  assert.equal(field.value,raw);
+  assert.doesNotMatch(field.value,/^[0-9]{6,8}$/);
+ }
+ field.value=english?'０１２\u2011３４５６７':'\u2067٠١٢ ٣٤٥٦٧\u2069';
+ verify?.listeners.click?.({target:verify});
+ assert.equal(field.value,'01234567');
+ assert.deepEqual(requests(),[]);
+ await page.event('code-form','submit');
+ assert.deepEqual(requests(),[['/auth/verify',{code:'01234567',challengeContext:'mine'}]]);
+ assert.deepEqual(page.redirects,['/#program']);
+});
