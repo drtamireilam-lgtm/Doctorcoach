@@ -1013,7 +1013,6 @@ export function useTraining() {
    // Replacing a movement or removing a set can orphan a draft. An explicit
    // load adjustment can also invalidate the manual weight in the next row.
    const changesSet=action.action==='swap'||action.action==='removeSet'||action.action==='nextLoad';
-   const changesIdentity=action.action==='addSet'||action.action==='effortScale';
    const commit=async()=>{
     const session=currentServer.current.session;
     if (!feed.active||!session||!feed.ownerId||currentServer.current.ownerId!==feed.ownerId||session.id!==feed.active.id) return null;
@@ -1021,7 +1020,10 @@ export function useTraining() {
     if(session.version!==feed.active.version){setNotice('גרסת האימון השתנתה. בדקו את הערכים המעודכנים לפני השמירה.');return null;}
     const explicitSet=action.action==='set'&&!onStarted;
     if(!explicitSet&&(offlineRef.current||queueRef.current.some(q=>q.sessionId===session.id))){setNotice('יש סטים הממתינים לסנכרון. סנכרנו לפני שינוי או סיום האימון.');return null;}
-    const affected=changesSet||changesIdentity?resolveSessionExercise(session.items,action):null;
+    // Every exercise write advances the workout revision. Even a reorder,
+    // warm-up or cardio update can invalidate another tab's queued RPE
+    // correction for the next load. Set writes check the queue separately.
+    const affected=!closing&&action.action!=='set'?resolveSessionExercise(session.items,action):null;
     const reviewChange=(reason:ExerciseReviewReason)=>{
       if(affected)setReview({sessionId:session.id,occurrenceId:planItemKey(affected),reason});
       return null;

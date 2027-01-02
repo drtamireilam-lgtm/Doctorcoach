@@ -2657,6 +2657,54 @@ try{
    console.log('PASS: new exercise during interrupted replay retained manual load, effort and pain with five writes.',language);
   }finally{await tab.close();f=previous;program.items=items;}
  }
+ // A second tab can miss an offline RPE correction. Reordering first
+ // would advance the workout revision and suppress the next-load update.
+ {
+  const previous=f,items=program.items;
+  const tabs=await browser.newContext({viewport:{width:320,height:680},hasTouch:true});
+  try{
+   f=await freshFixture();
+   program.items=[prescription,{...defaultPrescription('goblet'),occurrenceId:'extra',sets:2,reps:8,weight:12,targetRpe:8}];
+   for(const item of program.items)await f.training.savePlan(client.userId,item);
+   const workout=await f.training.start(client.userId,{requestId:randomUUID(),before:0});
+   const first={action:'set',exerciseId:'bench',occurrenceId:prescription.occurrenceId,setIndex:0,done:true,
+    amount:8,weight:100,weightSource:'manual',targetRpe:8,actualRpe:6,autoNextLoad:true,step:0};
+   const active=await f.training.patch(client.userId,{...first,id:workout.id,version:workout.version});
+   assert.equal(active.items[0].results[1].weight,105);
+   const editor=await tabs.newPage(),viewer=await tabs.newPage();
+   for(const tab of [editor,viewer]){
+    tab.on('pageerror',e=>errors.push(e.message));
+    await tab.goto(origin+'/?lang='+language);
+    await tab.waitForFunction(id=>window.__sync?.feed.active?.id===id&&!window.__sync.busy,active.id);
+   }
+   const before=writes;
+   await editor.evaluate(()=>window.dispatchEvent(new Event('offline')));
+   await editor.waitForFunction(()=>window.__sync.offline);
+   await editor.evaluate(edit=>window.__sync.patch(edit),{...first,actualRpe:9});
+   await editor.waitForFunction(()=>window.__sync.queuedSets.length===1&&!window.__sync.busy);
+   await editor.close();
+   assert.equal(await viewer.evaluate(()=>window.__sync.queuedSets.length),0);
+   const move=viewer.getByRole('button',{name:language==='he'?'דחיית התרגיל':'Move later',exact:true}).first();
+   await move.click({timeout:5000});
+   const review=viewer.locator('.session-flexibility [data-review-exercise]');
+   await review.waitFor({timeout:5000});
+   assert.equal(writes,before);
+   await review.click();
+   await viewer.waitForFunction(()=>!window.__sync.busy&&!window.__sync.queuedSets.length&&
+    window.__sync.feed.active.items[0].results[0].actualRpe===9,null,{timeout:8000});
+   assert.equal(await viewer.evaluate(()=>window.__sync.feed.active.items[0].results[1].weight),97.5);
+   assert.equal(writes,before+1);
+   await move.click({timeout:5000});
+   await viewer.waitForFunction(()=>!window.__sync.busy&&window.__sync.feed.active.items[1].exerciseId==='bench',null,{timeout:5000});
+   await viewer.reload();
+   await viewer.waitForFunction(id=>window.__sync?.feed.active?.id===id&&!window.__sync.busy,active.id);
+   const saved=await viewer.evaluate(()=>window.__sync.feed.active);
+   const [source,next]=saved.items[1].results;
+   assert.deepEqual([writes-before,saved.version,saved.completedSets,source.actualRpe,next.weight,next.weightSource],
+    [2,active.version+2,1,9,97.5,'automatic']);
+   console.log('PASS: stale reorder waited for the offline RPE correction and preserved 97.5 kg after reload.',language);
+  }finally{await tabs.close();f=previous;program.items=items;}
+ }
  // Lose the second response with one or both exercises still pending.
  for(const total of [3,4]){
   const prior=(await f.training.feed(client.userId)).active;

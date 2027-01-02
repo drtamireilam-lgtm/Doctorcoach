@@ -5785,3 +5785,45 @@ for(const scale of ['rir','rpe'])for(const variant of [
   assert.equal(view().feed.stats.total,0);
  });
 }
+
+for(const change of ['moveExercise','warmupSet','cardio'])for(const manual of [false,true]){
+ test('stale tab defers '+change+' until offline RPE correction syncs · '+(manual?'manual':'automatic'),async t=>{
+  const extra=change==='cardio'?{...training.defaultPrescription('cardio:walking'),occurrenceId:'extra'}:
+   {...training.defaultPrescription('goblet'),occurrenceId:'extra',warmupSets:[{weight:10,amount:6}]};
+  const s=await server(t,8,extra),storage=device(),editor=mount(s,storage),stale=mount(s,storage);
+  const first={...action(0,100),actualRpe:6,autoNextLoad:true,step:0};
+  assert.ok(await editor().refresh());
+  assert.ok(await editor().patch(first));
+  const bench=session=>session.items.find(i=>i.occurrenceId==='slot');
+  assert.equal(bench(editor().feed.active).results[1].weight,105);
+  if(manual)assert.ok(await editor().patch({...action(1,103.125),done:false,actualRpe:null}));
+  assert.ok(await stale().refresh());
+  const before=s.state.writes,previous=stale().feed.active;
+  s.state.offline=true;
+  await editor().refresh();
+  assert.ok(await editor().patch({...first,actualRpe:9}));
+  s.state.offline=false;
+  assert.equal(stale().queuedSets.length,0);
+  const edit={exerciseId:extra.exerciseId,occurrenceId:'extra',action:change,...(
+   change==='moveExercise'?{direction:-1}:change==='cardio'?{command:'start',actionId:randomUUID()}:
+    {setIndex:0,done:true,weight:12.5,amount:6})};
+  const result=await stale().patch(edit);
+  assert.equal(s.state.writes,before);
+  assert.equal(result,null);
+  assert.equal(stale().queuedSets.length,1);
+  assert.deepEqual(stale().feed.active,previous);
+  assert.equal(stale().exerciseReview(previous.items.find(i=>i.occurrenceId==='extra')),'queued');
+  assert.ok(await stale().refresh());
+  assert.equal(storage.records.size,0);
+  assert.equal(s.state.writes,before+1);
+  const corrected=stale().feed.active;
+  const [saved,next]=bench(corrected).results;
+  assert.equal(saved.actualRpe,9);
+  assert.equal(next.weightSource,manual?'manual':'automatic');
+  assert.equal(next.weight,manual?103.125:97.5);
+  assert.ok(await stale().patch(edit));
+  assert.ok(await editor().refresh());
+  assert.equal(s.state.writes,before+2);
+  assert.deepEqual(bench(editor().feed.active).results,bench(corrected).results);
+ });
+}
