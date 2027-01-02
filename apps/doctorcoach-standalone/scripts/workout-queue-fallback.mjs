@@ -412,6 +412,34 @@ export async function checkSetReceipt({browser,origin,language,training,owner,pr
   await tab.waitForFunction(()=>window.__sync?.feed.active?.completedSets===1&&!window.__sync.queuedSets.length&&!window.__sync.busy);
   const saved=(await training.feed(owner)).active;
   assert.deepEqual([writeCount()-before,saved.items[0].targetRpe,saved.items[0].results[0].actualRpe,saved.items[0].results[1].weight],[1,8,6,105]);
+  // Correcting RPE must never replace the displayed prescription. The
+  // store succeeds, but the reply is malformed or changes a valid bound.
+  const errors=[];
+  tab.on('pageerror',error=>errors.push(error.message));
+  const set={action:'set',exerciseId:'bench',occurrenceId:saved.items[0].occurrenceId,amount:8,weightSource:'manual',targetRpe:8};
+  assert.ok(await tab.evaluate(edit=>window.__sync.patch(edit),{...set,setIndex:1,done:false,weight:103.125,actualRpe:null}));
+  await tab.waitForFunction(()=>!window.__sync.busy&&window.__sync.feed.active.items[0].results[1].weightSource==='manual');
+  for(const actualRpe of [9,6]){
+   const priorWrites=writeCount();
+   await tab.route('**/api/training',async route=>{
+    const response=await route.fetch(),body=await response.json();
+    const plan=body.session.items[0].prescription;
+    if(actualRpe===9)plan.setReps=[{min:8,max:8},null,{min:8,max:8}];
+    else plan.repsMax=12;
+    await route.fulfill({response,json:body});
+   },{times:1});
+   const correction={...set,setIndex:0,done:true,weight:100,actualRpe,autoNextLoad:true,step:0};
+   assert.equal(await tab.evaluate(edit=>window.__sync.patch(edit),correction),null);
+   await tab.waitForFunction(()=>window.__sync.syncIssue&&window.__sync.queuedSets.length===1&&!window.__sync.busy);
+   assert.deepEqual(await tab.evaluate(()=>window.__sync.feed.active.items[0].prescription),JSON.parse(JSON.stringify(saved.items[0].prescription)));
+   await tab.reload();
+   await tab.waitForFunction(value=>window.__sync?.feed.active?.items[0].results[0].actualRpe===value&&!window.__sync.queuedSets.length&&!window.__sync.busy,actualRpe);
+   const item=(await training.feed(owner)).active.items[0];
+   assert.deepEqual([writeCount()-priorWrites,item.targetRpe,item.results[0].actualRpe,item.results[1].weight,item.results[1].weightSource],
+    [1,8,actualRpe,103.125,'manual']);
+  }
+  assert.deepEqual(errors,[]);
+  console.log('PASS: rejected broken and changed rep ranges, recovered both RPE corrections once with manual next load',language);
  }finally{await tab.close();}
 }
 

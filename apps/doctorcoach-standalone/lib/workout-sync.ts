@@ -1,8 +1,9 @@
+import {parseSetReps} from './import-source.ts';
 import {customId,customPrescription} from './custom-exercise-types.ts';
 import {applyCardioAction} from './cardio-player.ts';
 import {changeSessionSetCount,moveSessionExercise} from './session-flexibility.ts';
 import {automaticLoadAfterEdit,nextSetLoad} from './set-load.ts';
-import {defaultPrescription,sameEffortAndRest,unitMax,isRecord,isScore,completion,trendSourceForCorrection,exerciseOccurrenceKey,parseRpe,targetRpeForSet,TrainingError,updateSet,type SessionExercise,type SetResult,type TrainingSession} from './training.ts';
+import {defaultPrescription,sameEffortAndRest,unitMax,isRecord,isScore,completion,trendSourceForCorrection,exerciseOccurrenceKey,parseRpe,targetRpeForSet,TrainingError,updateSet,type PlanItem,type SessionExercise,type SetResult,type TrainingSession} from './training.ts';
 import {cachedSetKey,setDraftFields,sameDraftFields,type SetDraftContext,type SetDraftFields} from './workout-drafts.ts';
 // Keep the queue check, HTTP write and acknowledgement together across tabs.
 // Do not wait and run a captured edit against a potentially finished workout.
@@ -650,6 +651,25 @@ function hasWarmupRows(item:SessionExercise){
    ...row,actualRpe:row.actualRpe??null,painDuring:row.painDuring??null,targetRpe:null
   }));
 }
+// The workout renders both the original prescription and the current
+// ranges. Added or removed sets can give the two lists different lengths.
+function validRepetitionDose(item:PlanItem){
+ if(item.setReps==null)return true;
+ try{
+  parseSetReps(item.setReps,item.sets,item.unit);
+  return true;
+ }catch{return false;}
+}
+function sameRepetitionDose(a:PlanItem,b:PlanItem){
+ const left=a.setReps,right=b.setReps;
+ if(a.sets!==b.sets||a.unit!==b.unit||a.reps!==b.reps||(a.repsMax??null)!==(b.repsMax??null))return false;
+ if(left==null||right==null)return left==null&&right==null;
+ return Array.isArray(left)&&Array.isArray(right)&&left.length===right.length&&
+  left.every((range,i)=>range?.min===right[i]?.min&&range?.max===right[i]?.max);
+}
+function sameRepetitionPlan(a:SessionExercise,b:SessionExercise){
+ return sameRepetitionDose(a,b)&&(!(a.prescription||b.prescription)||sameRepetitionDose(a.prescription??a,b.prescription??b));
+}
 // A matching edited set alone cannot confirm a snapshot. Later writes and
 // the workspace both depend on the other rows. Cardio has no strength rows.
 export function hasWorkoutRows(session:TrainingSession,previous?:TrainingSession|null){
@@ -669,6 +689,8 @@ export function hasWorkoutRows(session:TrainingSession,previous?:TrainingSession
    // A partial list would silently fall back to the shared RPE for later sets.
    // Match by occurrence across reorders. A swap can change the exercise and unit.
    if(!item.cardio){
+    if(!validRepetitionDose(item)||(item.prescription&&!validRepetitionDose(item.prescription))||
+       (!item.swappedFrom&&item.prescription?.setReps&&!item.setReps))return false;
     if(item.targetRpes!=null){
      if(!Array.isArray(item.targetRpes)||item.targetRpes.length!==item.sets)return false;
     }else if((!item.swappedFrom&&item.prescription?.targetRpes)||individualTargets.get(key)===item.exerciseId)return false;
@@ -690,7 +712,7 @@ export function preservesSetReports(previous:TrainingSession,saved:TrainingSessi
  if(saved.version!==previous.version+1)return true;
  const before=find(previous,edit),after=find(saved,edit);
  if(!before||!after||previous.before!==saved.before||previous.after!==saved.after||
-    !sameWarmups(before.warmupResults,after.warmupResults))return false;
+    !sameRepetitionPlan(before,after)||!sameWarmups(before.warmupResults,after.warmupResults))return false;
  // A set edit cannot change reports in another exercise. Match by
  // occurrence so repeated movements and reordered replies stay distinct.
  if(previous.items.length>1){
@@ -742,7 +764,7 @@ function sameWarmups(a:SetResult[]|undefined,b:SetResult[]|undefined){
 }
 function sameExerciseReports(previous:TrainingSession,item:SessionExercise,saved:TrainingSession,result:SessionExercise){
  return item.exerciseId===result.exerciseId&&exerciseOccurrenceKey(item)===exerciseOccurrenceKey(result)&&
-   identity(previous,item)===identity(saved,result)&&!!item.cardio===!!result.cardio&&
+   identity(previous,item)===identity(saved,result)&&sameRepetitionPlan(item,result)&&!!item.cardio===!!result.cardio&&
    item.cardio?.activityId===result.cardio?.activityId&&sameCardioReport(item.cardioResult,result.cardioResult)&&sameWarmups(item.warmupResults,result.warmupResults)&&
    item.results.length===result.results.length&&item.results.every((_,index)=>same(snapshot(item,index),snapshot(result,index)));
 }
@@ -773,7 +795,8 @@ export function confirmsExerciseSwap(previous:TrainingSession,saved:TrainingSess
  const next=saved.items[index];
  if(saved.planMode!==previous.planMode||saved.programId!==previous.programId||
     next.swappedFrom!==(item.swappedFrom??item.name)||next.prescribedPosition!==item.prescribedPosition||
-    (item.prescription&&next.prescription?.exerciseId!==item.prescription.exerciseId)||
+    (item.prescription&&(!next.prescription||next.prescription.exerciseId!==item.prescription.exerciseId||
+     !sameRepetitionDose(item.prescription,next.prescription)))||
     next.exerciseId!==id||next.occurrenceId!==item.occurrenceId||next.cardio||next.cardioResult||
     next.swappedFromExerciseId!==(item.swappedFromExerciseId??item.exerciseId)||next.swapReason!==payload.reason||
     next.weight!==0||next.weightUnspecified!==true||next.load||next.warmupSets?.length||next.warmupResults?.length)return false;

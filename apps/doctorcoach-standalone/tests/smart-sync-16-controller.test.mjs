@@ -6039,7 +6039,7 @@ for(const variant of ['start','pause','checkpoint','recover','resume','finish','
 
 for(const variant of ['valid','coached','custom','original import','different unit','repeated swap','unchanged','wrong replacement','wrong occurrence','reordered',
  'lost manual load','changed RPE','lost pain','wrong target','missing targets','wrong reps','transferred load','carried warmup','wrong origin',
- 'unapproved','recorded set','pain in warmup','missing original','skipped revision','cancelled']){
+ 'unapproved','recorded set','pain in warmup','missing original','changed original range','skipped revision','cancelled']){
  test('exercise swap response · '+variant,async()=>{
   const custom=variant==='custom',timed=variant==='different unit',coached=['coached','unapproved'].includes(variant);
   const restoring=variant==='original import';
@@ -6090,6 +6090,7 @@ for(const variant of ['valid','coached','custom','original import','different un
   if(variant==='carried warmup'){changed.warmupSets=item.warmupSets;changed.warmupResults=item.warmupResults;}
   if(variant==='recorded set')reply.completedSets=1;
   if(variant==='missing original')delete changed.prescription;
+  if(variant==='changed original range')changed.prescription.setReps=[{min:8,max:10},{min:6,max:12}];
   if(variant==='wrong origin')changed.swappedFromExerciseId='goblet';
   if(variant==='skipped revision')reply.version++;
   if(variant==='cancelled'){reply.status='cancelled';reply.finishedAt='2026-12-01T10:30:00Z';}

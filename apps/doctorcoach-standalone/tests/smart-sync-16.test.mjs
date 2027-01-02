@@ -2277,3 +2277,82 @@ for(const variant of ['confirmed','incomplete','lost reply','manual','failed cle
   assert.deepEqual([next.weight,next.weightSource],variant==='manual'?[96.375,'manual']:[adjust?97.5:105,'automatic']);
  });
 }
+
+const ranges=[{min:8,max:10},{min:6,max:8},{min:5,max:5}];
+function rangedWorkout(){
+ const prescription={...defaultPrescription('bench'),sets:3,reps:8,repsMax:10,targetRpe:8,setReps:structuredClone(ranges)};
+ const first={...structuredClone(prescription),prescription,occurrenceId:'slot',name:'Bench',results:[
+  {done:true,amount:8,weight:100,weightSource:'manual',actualRpe:9},
+  {done:false,amount:6,weight:103.125,weightSource:'manual',actualRpe:null},
+  {done:false,amount:5,weight:20,actualRpe:null}
+ ]};
+ return {...session,plannedSets:6,completedSets:2,items:[first,{...structuredClone(first),occurrenceId:'other'}]};
+}
+
+for(const [name,damage] of [
+ ['missing range',i=>i.setReps.pop()],
+ ['unreadable original dose',i=>{i.prescription.setReps[1]=null;}],
+ ['object instead of a list',i=>{i.setReps={length:3};}],
+ ['inverted bounds',i=>{i.setReps[1].max=4;}],
+ ['fractional bound',i=>{i.setReps[0].min=7.5;}],
+ ['out of range',i=>{i.setReps[0].max=101;}],
+ ['missing prescription ranges',i=>{delete i.setReps;}]
+]){
+ test('incomplete repetition prescription blocks replay before writing · '+name,async()=>{
+  const current=rangedWorkout();
+  const entry=prepareQueuedSet('owner',current,action(0,{weight:100,targetRpe:8,actualRpe:6}));
+  const damaged=structuredClone(current);
+  damage(damaged.items[0]);
+  assert.equal(hasWorkoutRows(damaged),false);
+  let writes=0,acks=0;
+  const held=await reconcileWorkoutQueue('owner',damaged,[],[entry],async()=>{writes++;return damaged;},async()=>{acks++;return true;});
+  assert.deepEqual([writes,acks],[0,0]);
+  assert.deepEqual(held.remaining,[entry]);
+ });
+}
+
+for(const [name,damage] of [
+ ['next set maximum',([i])=>{i.setReps[1].max=12;}],
+ ['completed set minimum',([i])=>{i.setReps[0].min=7;}],
+ ['exercise fallback',([i])=>{i.repsMax=12;}],
+ ['lost original range',([i])=>{delete i.prescription.setReps;}],
+ ['invalid original range',([i])=>{i.prescription.setReps[1]=null;}],
+ ['second occurrence',([,i])=>{i.setReps[0].max=11;}],
+ ['same change on both copies',([i])=>{i.prescription.setReps[1].min=i.setReps[1].min=5;}]
+]){
+ test('an RPE correction cannot also change the repetition plan · '+name,async()=>{
+  const current=rangedWorkout();
+  const edit=action(0,{weight:100,targetRpe:8,actualRpe:6,autoNextLoad:true,step:0});
+  const entry=prepareQueuedSet('owner',current,edit);
+  const saved=structuredClone(apply(current,edit));
+  const reply=structuredClone(saved);
+  damage(reply.items);
+  let writes=0,acks=0;
+  const replay=(active,queue)=>reconcileWorkoutQueue('owner',active,[],queue,async()=>{writes++;return reply;},async()=>{acks++;return true;});
+  const held=await replay(current,[entry]);
+  assert.equal(held.session===current,true);
+  assert.deepEqual(held.remaining,[entry]);
+  assert.deepEqual([writes,acks],[1,0]);
+  const recovered=await replay(saved,held.remaining);
+  assert.deepEqual(recovered.acknowledged,[entry]);
+  assert.deepEqual([writes,acks],[1,1]);
+  const [first,next]=recovered.session.items[0].results;
+  assert.deepEqual([first.actualRpe,next.weight,next.weightSource],[6,103.125,'manual']);
+ });
+}
+
+test('repetition ranges keep their own count after an extra set and accept reordered JSON keys',async()=>{
+ const current=rangedWorkout();
+ const exercise=current.items[0];
+ exercise.sets++;
+ exercise.setReps.push({min:8,max:10});
+ exercise.results.push({done:false,amount:8,weight:20,actualRpe:null});
+ current.plannedSets++;
+ const edit=action(0,{weight:100,targetRpe:8,actualRpe:6});
+ const entry=prepareQueuedSet('owner',current,edit);
+ const saved=structuredClone(apply(current,edit));
+ saved.items[0].setReps[1]={max:8,min:6};
+ assert.equal(hasWorkoutRows(saved),true);
+ const result=await reconcileWorkoutQueue('owner',current,[],[entry],async()=>saved,async()=>true);
+ assert.deepEqual(result.acknowledged,[entry]);
+});
