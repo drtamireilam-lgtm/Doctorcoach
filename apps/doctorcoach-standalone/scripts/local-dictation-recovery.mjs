@@ -277,7 +277,11 @@ export async function checkSpokenEffort({browser,origin,language,training,owner,
   const shifted=he?'1,25 קילו 8 חזרות RPE 6':'1.25 kg 8 reps RPE 6';
   const pounds=he?'100 פאונד 8 חזרות RPE 6':'100 lb 8 reps RPE 6';
   const kilograms=he?'100 קילו 8 חזרות RPE 6':'100 kg 8 reps RPE 6';
-  for(const [initial,final,original,reported,warning='decimal'] of [
+  const perSide=he?'20 קילו לכל צד 8 חזרות RPE 6':'20 kg per side 8 reps RPE 6';
+  const omitted=he?'20 קילו 8 חזרות RPE 6':'20 kg 8 reps RPE 6';
+  const total=he?'40 קילו כולל 8 חזרות RPE 6':'40 kg total 8 reps RPE 6';
+  for(const [initial,final,original,reported,warning='decimal',correction=initial] of [
+   [perSide,omitted,'40 kg','20 kg','basis',total],
    [pounds,kilograms,'45.3592 kg','100 kg','unit'],
    [decimal,inflated,'12.5 kg','125 kg'],
    [labelled,inflated,'12.5 kg','125 kg'],
@@ -296,7 +300,7 @@ export async function checkSpokenEffort({browser,origin,language,training,owner,
    assert.ok(await voice('apply').isEnabled());
    await voice('input').getByRole('button',{name:he?'תיקון התמלול':'Edit transcript'}).tap();
    await voice('keyboard').tap();
-   await voice('transcript').fill(initial);
+   await voice('transcript').fill(correction);
    await voice('review').tap();
    assert.deepEqual(await voice('values').locator('strong').allTextContents(),[original,'8','6']);
    assert.ok(await voice('apply').isDisabled());
@@ -308,6 +312,7 @@ export async function checkSpokenEffort({browser,origin,language,training,owner,
    assert.equal(await voice(warning).count(),0);
    await tab.evaluate(()=>{delete window.testDecimal;delete window.testPrefix;});
   }
+  console.log('PASS omitted per-side qualifier requires review before and after manual total correction',language);
   console.log('PASS changed weight unit requires review and keyboard correction restores 100 lb before confirmation',language);
   console.log('PASS shifted decimal between fractional weights requires review before and after keyboard correction',language);
   console.log('PASS labelled load using display unit requires decimal review after rewording',language);

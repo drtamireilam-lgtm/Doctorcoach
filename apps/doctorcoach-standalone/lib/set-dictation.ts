@@ -111,6 +111,17 @@ export function recognitionEffort(text:string,options:SetVoiceOptions={unit:'rep
 }
 
 const labelledLoad='(?:weight|load|משקל)\\s*[:=]?\\s*('+num+')';
+const basisCue=new RegExp(before+'(?:'+basis+')'+after,'iu');
+const loadWithBasis=new RegExp(before+'(?:'+labelledLoad+'|'+num+'\\s*'+massWithHalf+')\\s+(?<basis>'+basis+')'+after,'iu');
+const basisMismatch=(label:string,options:SetVoiceOptions)=>/^(per side|each side|לכל צד)$/iu.test(label)!==!!options.perSide;
+// An interim result may stop after the load. Only an explicit weight
+// qualifier counts here, not a phrase such as "8 reps total".
+export function recognitionBasisConflict(text:string,options:SetVoiceOptions){
+ if(text.length>600||!basisCue.test(text))return false;
+ const normalized=normalizeSpokenLoads(normalizeHalf(text.replace(loadPrefix,'$1ב ')));
+ const label=normalized&&loadWithBasis.exec(normalized)?.groups?.basis;
+ return !!label&&basisMismatch(label,options);
+}
 const isolatedLoad=new RegExp('^'+labelledLoad+'$','iu');
 // Only for comparing two speech revisions. A partial utterance can already
 // contain a complete load. Never use this value to populate a set.
@@ -322,8 +333,7 @@ function readSet(text:string,options:SetVoiceOptions):Extract<SetVoiceResult,{ok
  // Connectors can introduce another field, but after the final value
  // "RPE seven and" or "RPE 8, בפועל" may be an interrupted correction.
  if(/\p{L}/u.test(tail))return {ok:false,reason:'unfinished'};
- const perSide=!!w.basis&&/^(per side|each side|לכל צד)$/iu.test(w.basis);
- if(w.basis&&perSide!==!!options.perSide)return {ok:false,reason:'basis'};
+ if(w.basis&&basisMismatch(w.basis,options))return {ok:false,reason:'basis'};
  if(options.requireMassUnit&&!w.unit)return {ok:false,reason:'massUnit'};
  const loadUnit=w.unit?massOf(w.unit):options.displayUnit;
  if(hasAmbiguousLoadComma(text.slice(w.start,w.end),loadUnit))return {ok:false,reason:'loadComma'};

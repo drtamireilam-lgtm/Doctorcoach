@@ -1789,3 +1789,60 @@ test('keyboard unit correction restores the next load preview and leaves a manua
  assert.equal(automaticSetDraft(item,1,session,manual,true,0).weight,46.375);
  assert.equal(item.targetRpe,8);
 });
+
+for(const [initial,final,perSide] of [
+ ['20 kg per side 8 reps RPE 6','20 kg 8 reps RPE 6',false],
+ ['20 קילו לכל צד 8 חזרות RPE 6','20 קילו 8 חזרות RPE 6',false],
+ ['weight 20 each side 8 reps RPE 6','weight 20 total 8 reps RPE 6',false],
+ ['40 lb total 8 reps RPE 6','40 lb 8 reps RPE 6',true],
+ ['משקל 40 כולל 8 חזרות RPE 6','משקל 40 חזרות 8 RPE 6',true],
+ ['40 קילו כולל 8 חזרות RPE 6','40 קילו לכל צד 8 חזרות RPE 6',true]
+]){
+ test('dictation must review a lost or reversed load basis · '+initial,()=>{
+  const options={...opts,perSide};
+  assert.deepEqual(parseSetDictation(initial,options),{ok:false,reason:'basis'});
+  assert.equal(parseSetDictation(final,options).ok,true);
+  const read=createSetRecognitionReader(options);
+  const send=(transcript,isFinal)=>read({resultIndex:0,results:[{0:{transcript},isFinal}]});
+  send(initial,false);
+  send(final,false);
+  const result=send(final,true);
+  assert.equal(result.finalText,final);
+  assert.equal(result.basisRisk,true);
+  assert.equal(result.unitRisk,false);
+ });
+}
+test('load basis review follows split speech and is independent of pounds and effort changes',()=>{
+ const read=createSetRecognitionReader(opts);
+ const chunk=(transcript,isFinal)=>({0:{transcript},isFinal});
+ const prefix=chunk('8 reps',true);
+ read({resultIndex:0,results:[prefix,chunk('20 lb per side',false)]});
+ read({resultIndex:1,results:[prefix,chunk('20 lb RIR 2',false)]});
+ const result=read({resultIndex:1,results:[prefix,chunk('20 kg RPE 2',true)]});
+ assert.equal(result.finalText,'20 kg RPE 2');
+ assert.equal(result.basisRisk,true);
+ assert.equal(result.unitRisk,true);
+ assert.equal(result.scaleRisk,true);
+});
+test('a matching or absent basis does not require an extra check on a new recording',()=>{
+ for(const [initial,perSide] of [['20 kg total',false],['20 קילו לכל צד',true],['20 kg',true],['8 reps total',true],['',false]]){
+  const read=createSetRecognitionReader({...opts,perSide});
+  const send=(transcript,isFinal)=>read({resultIndex:0,results:[{0:{transcript},isFinal}]});
+  if(initial)send(initial,false);
+  assert.equal(send('20 kg 8 reps RPE 6',true).basisRisk,false,initial);
+ }
+});
+
+test('only the user correction supplies a new total for the next set preview',()=>{
+ const parsed=text=>parseSetDictation(text+' 8 reps RPE 6',opts).values;
+ const item={exerciseId:'bench',unit:'reps',targetRpe:8,results:Array.from({length:2},()=>({done:false,amount:8,weight:20,actualRpe:null}))};
+ const session={before:0,after:null};
+ const unqualified=parsed('20 kg'),corrected=parsed('40 kg total');
+ assert.equal(unqualified.weight,20);
+ assert.equal(previewNextSetLoad(item,0,session,unqualified,0).weight,21);
+ assert.equal(previewNextSetLoad(item,0,session,corrected,0).weight,42);
+ item.results[0]={...corrected,done:true};
+ const manual={...item.results[1],weight:37.125,weightSource:'manual',targetRpe:8};
+ assert.equal(automaticSetDraft(item,1,session,manual,true,0).weight,37.125);
+ assert.equal(item.targetRpe,8);
+});
