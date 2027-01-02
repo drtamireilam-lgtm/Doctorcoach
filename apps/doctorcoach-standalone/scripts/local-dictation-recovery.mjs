@@ -311,15 +311,17 @@ export async function checkSpokenEffort({browser,origin,language,training,owner,
   // Never substitute the earlier score or apply the revised one silently.
   const fiveReserve=he?'100 קילו 8 חזרות RIR 5':'100 kg 8 reps RIR 5';
   const personal=he?'100 קילו 8 חזרות ה-RPE שלי בפועל היה שמונה וחצי':'100 kg 8 reps my actual RPE was eight and a half';
-  for(const [initial,final,correction,beforeEdit,afterEdit,description] of [
+  const reserve=he?'100 קילו 8 חזרות עם שתי חזרות ברזרבה':'100 kg 8 reps with two reps in reserve';
+  for(const [initial,final,correction,beforeEdit,afterEdit,description,warning='decimal'] of [
+   [reserve,he?'100 קילו 8 חזרות RPE 2':'100 kg 8 reps RPE 2',reserve,'2','8','RIR changed to RPE','scale'],
    [he?'מאה קילו שמונה חזרות אר אי אר חצי':'100 kg 8 reps RIR point five',fiveReserve,
     fiveReserve.slice(0,-1)+'0.5','5','9.5','half reserve revised to five'],
    [personal,he?'100 קילו 8 חזרות RPE 8':'100 kg 8 reps RPE 8',personal,'8','8.5','personal effort revised to eight']
   ]){
    await tab.evaluate(([testDecimal,testPrefix])=>{Object.assign(window,{testDecimal,testPrefix});},[initial,final]);
    await voice('start').tap();
-   await voice('decimal').waitFor({timeout:5000});
-   assert.match(await voice('decimal').innerText(),/RIR 0\.5/);
+   await voice(warning).waitFor({timeout:5000});
+   assert.match(await voice(warning).innerText(),warning==='scale'?/RIR 2.*RPE 8/:/RIR 0\.5/);
    assert.equal(await voice('transcript').inputValue(),final);
    await voice('review').tap();
    assert.deepEqual(await voice('values').locator('strong').allTextContents(),['100 kg','8',beforeEdit]);
@@ -330,11 +332,12 @@ export async function checkSpokenEffort({browser,origin,language,training,owner,
    await voice('review').tap();
    assert.deepEqual(await voice('values').locator('strong').allTextContents(),['100 kg','8',afterEdit]);
    assert.ok(await voice('apply').isDisabled());
-   await voice('decimal-check').check();
+   await voice(warning+'-check').check();
    assert.ok(await voice('apply').isEnabled());
    assert.equal(writeCount(),before);
    await voice('input').getByRole('button',{name:he?'תיקון התמלול':'Edit transcript'}).tap();
    await voice('transcript').fill('');
+   assert.equal(await voice(warning).count(),0);
    await tab.evaluate(()=>{delete window.testDecimal;delete window.testPrefix;});
    console.log('PASS '+description+' requires review and keyboard correction restores RPE '+afterEdit,language);
   }

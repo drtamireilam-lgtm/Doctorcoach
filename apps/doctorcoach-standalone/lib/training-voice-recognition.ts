@@ -53,6 +53,7 @@ export function createSetRecognitionReader(options?:SetVoiceOptions){
  // Keep one explicit fractional mass while the next unit is incomplete.
  let fraction:ReturnType<typeof recognitionMass>=null;
  let effort:ReturnType<typeof recognitionEffort>=null;
+ let priorScore:ReturnType<typeof recognitionEffort>=null;
  const normalize=(s:string)=>s.trim().replace(/\s+/g,' ').replace(/[.,،;:!?]+$/u,'').toLowerCase();
  return (e:Parameters<typeof readRecognitionEvent>[0])=>{
    const v=readRecognitionEvent(e,seen);
@@ -83,11 +84,16 @@ export function createSetRecognitionReader(options?:SetVoiceOptions){
     }
     if(v.partialText&&mass&&!decimalRisk)fraction=Number.isInteger(mass.value)?null:mass;
    }
+   // An interim RIR 2 can become RPE 2. Compare the actual effort,
+   // so an equivalent conversion (RIR 2 to RPE 8) needs no warning.
+   // Keep the earlier scale through repeated revisions until it resolves.
+   const score=(priorScore||v.partialText)?recognitionEffort(current,options):null;
+   const scaleRisk=!!priorScore&&!!score&&priorScore.unit!==score.unit&&priorScore.value+score.value!==10;
+   if(v.partialText&&score&&!scaleRisk)priorScore=score;
    // A leading half reserve can become five even with an unchanged
    // prefix. Compare only the same scale across wording changes. An
    // exact shortened spoken suffix already has an incomplete warning.
    if(effort||hasFraction){
-    const score=recognitionEffort(current,options);
     if(effort&&score&&score.unit===effort.unit&&Number.isInteger(score.value)){
      const lost=score.value===Math.trunc(effort.value)||(effort.value===0.5&&score.value===5);
      if(lost&&!shortened)decimalRisk=true;
@@ -95,6 +101,6 @@ export function createSetRecognitionReader(options?:SetVoiceOptions){
     if(v.partialText&&score&&!shortened&&!decimalRisk)effort=Number.isInteger(score.value)?null:score;
    }
    if(v.partialText&&!shortened&&!decimalRisk)candidate=current;
-   return {...v,incomplete:interim.size>0||shortened,decimalRisk};
+   return {...v,incomplete:interim.size>0||shortened,decimalRisk,scaleRisk};
  };
 }

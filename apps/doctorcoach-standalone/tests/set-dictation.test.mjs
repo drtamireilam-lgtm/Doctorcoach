@@ -1666,3 +1666,57 @@ test('shifted decimal compares the same unit across segments and clears after co
   assert.equal(result.decimalRisk,risk,final);
  }
 });
+
+for(const [initial,final,actual,options=opts] of [
+ ['100 kg 8 reps RIR 2','100 kg 8 reps RPE 2',2],
+ ['100 קילו 8 חזרות אר פי אי שמונה','100 קילו 8 חזרות אר אי אר שמונה',2],
+ ['100 kg 8 reps with two reps in reserve','100 kg 8 reps RPE 2',2],
+ ['100 קילו 8 חזרות עם שתי חזרות ברזרבה','100 קילו 8 חזרות RPE 2',2],
+ ['100 kg 8 reps RPE 8.5','8 reps 100 kg RIR 1',9],
+ ['0 kg 30 seconds RIR 2','0 kg 30 seconds RPE 2',2,{...opts,unit:'seconds'}]
+]){
+ test('changed speech scale requires review without substituting effort · '+initial,()=>{
+  const first=parseSetDictation(initial,options),last=parseSetDictation(final,options);
+  assert.ok(first.ok&&last.ok);
+  assert.notEqual(first.values.actualRpe,last.values.actualRpe);
+  for(const repeated of [false,true]){
+   const read=createSetRecognitionReader(options);
+   const send=(transcript,isFinal)=>read({resultIndex:0,results:[{0:{transcript},isFinal}]});
+   send(initial,false);
+   if(repeated)send(final,false);
+   const result=send(final,true);
+   assert.equal(result.finalText,final);
+   assert.equal(parseSetDictation(result.finalText,options).values.actualRpe,actual);
+   assert.equal(result.scaleRisk,true);
+  }
+ });
+}
+test('effort scale comparison across segments allows equivalent conversions and a restored scale',()=>{
+ const chunk=(transcript,isFinal)=>({0:{transcript},isFinal});
+ for(const [final,risk] of [['RPE 2',true],['RPE 8',false],['RIR 2',false],['RIR 3',false]]){
+  const read=createSetRecognitionReader(opts),prefix=chunk('100 kg 8 reps',true);
+  read({resultIndex:0,results:[prefix,chunk('RIR 2',false)]});
+  read({resultIndex:1,results:[prefix,chunk('RPE 2',false)]});
+  const result=read({resultIndex:1,results:[prefix,chunk(final,true)]});
+  assert.equal(result.scaleRisk,risk,final);
+  assert.equal(result.finalText,final);
+ }
+});
+test('a single score, same scale and ambiguous hypotheses do not trigger a scale alert',()=>{
+ for(const initial of ['', 'RIR 2 or RIR 3', '100 kg 8 reps', 'RPE 8','RIR 5']){
+  const read=createSetRecognitionReader(opts);
+  const send=(transcript,isFinal)=>read({resultIndex:0,results:[{0:{transcript},isFinal}]});
+  if(initial)send(initial,false);
+  assert.equal(send('100 kg 8 reps RPE 5',true).scaleRisk,false,initial);
+ }
+});
+
+test('a scale revision can coincide with a dropped load decimal',()=>{
+ const read=createSetRecognitionReader(opts);
+ const send=(transcript,isFinal)=>read({resultIndex:0,results:[{0:{transcript},isFinal}]});
+ send('12.5 kg 8 reps RIR 2',false);
+ const result=send('125 kg 8 reps RPE 2',true);
+ assert.equal(result.decimalRisk,true);
+ assert.equal(result.scaleRisk,true);
+ assert.equal(result.finalText,'125 kg 8 reps RPE 2');
+});
