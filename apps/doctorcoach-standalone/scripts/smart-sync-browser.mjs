@@ -2657,6 +2657,52 @@ try{
    console.log('PASS: new exercise during interrupted replay retained manual load, effort and pain with five writes.',language);
   }finally{await tab.close();f=previous;program.items=items;}
  }
+ // Each tab starts with no target. Interrupt sync after the first commit
+ // so only durable evidence can explain the new shared target on reload.
+ {
+  const previous=f,items=program.items;
+  const tabs=await browser.newContext({viewport:{width:320,height:680},hasTouch:true});
+  try{
+   f=await freshFixture();
+   program.items=[{...prescription,targetRpe:null}];
+   await f.training.savePlan(client.userId,program.items[0]);
+   const active=await f.training.start(client.userId,{requestId:randomUUID(),before:0});
+   const first=await tabs.newPage(),second=await tabs.newPage();
+   for(const tab of [first,second]){
+    tab.on('pageerror',e=>errors.push(e.message));
+    await tab.goto(origin+'/?lang='+language);
+    await tab.waitForFunction(id=>window.__sync?.feed.active?.id===id&&!window.__sync.busy,active.id);
+   }
+   const before=writes;
+   await tabs.setOffline(true);
+   const report={action:'set',exerciseId:'bench',occurrenceId:active.items[0].occurrenceId,done:true,amount:8,
+    actualRpe:6,weightSource:'manual',autoNextLoad:true,step:2.5};
+   for(const [tab,setIndex,weight,targetRpe] of [[first,0,100,8],[second,1,96.375,7.5]]){
+    await tab.waitForFunction(()=>window.__sync.offline&&!window.__sync.busy);
+    assert.equal(await tab.evaluate(()=>window.__sync.queuedSets.length),0);
+    await tab.evaluate(edit=>window.__sync.patch(edit),{...report,setIndex,weight,targetRpe});
+    await tab.waitForFunction(n=>!window.__sync.busy&&window.__sync.queuedSets.length===n,setIndex+1,{timeout:5000});
+   }
+   await first.close();
+   assert.equal(writes,before);
+   await second.route('**/api/training',async route=>{
+    const response=await route.fetch();
+    assert.equal(response.status(),200);
+    await route.abort('failed');
+   },{times:1});
+   await reconnectWithLostReceipt(second,2);
+   assert.equal(writes,before+1);
+   await second.reload();
+   await second.waitForFunction(()=>window.__sync?.feed.active?.completedSets===2&&!window.__sync.busy&&!window.__sync.queuedSets.length,null,{timeout:10000});
+   const saved=(await f.training.feed(client.userId)).active,item=saved.items[0];
+   assert.deepEqual([writes-before,saved.version,saved.completedSets],[2,active.version+2,2]);
+   assert.deepEqual(item.targetRpes,[8,7.5,8]);
+   assert.deepEqual([item.results[1].weight,item.results[1].weightSource,item.results[1].actualRpe,item.results[2].weight],
+    [96.375,'manual',6,100]);
+   assert.equal(await second.evaluate(async()=> (await window.__cache.queuedWorkoutSets(window.__sync.feed.ownerId)).length),0);
+   console.log('PASS: independent offline tabs recovered distinct RPE targets after a lost reply with exactly two writes.',language);
+  }finally{await tabs.close();f=previous;program.items=items;}
+ }
  // A second tab can miss an offline RPE correction. Reordering first
  // would advance the workout revision and suppress the next-load update.
  {

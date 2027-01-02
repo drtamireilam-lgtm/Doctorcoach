@@ -19,7 +19,11 @@ import * as api from '../lib/api-response.ts';
 import {readTrainingBootstrap} from '../lib/training-bootstrap.ts';
 import {platform,client,coach} from './platform-db.mjs';
 const source=ts.transpileModule(readFileSync(new URL('../hooks/use-training.ts',import.meta.url),'utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022}}).outputText;
-function device(){const records=new Map();return {records,async queueWorkoutSet(q){if(records.has(q.key))return false;records.set(q.key,structuredClone(q));return true;},async queuedWorkoutSets(owner){return [...records.values()].filter(q=>q.ownerId===owner).map(q=>structuredClone(q));},async acknowledgeQueuedSet(q){const old=records.get(q.key);if(old&&old.revision!==q.revision)return false;records.delete(q.key);return true;}};}
+function device(){const records=new Map();return {records,async queueWorkoutSet(q,prepare){
+ if(records.has(q.key))return false;
+ const entries=[...records.values()].filter(r=>r.ownerId===q.ownerId);
+ records.set(q.key,structuredClone(prepare?prepare(structuredClone(entries)):q));return true;
+},async queuedWorkoutSets(owner){return [...records.values()].filter(q=>q.ownerId===owner).map(q=>structuredClone(q));},async acknowledgeQueuedSet(q){const old=records.get(q.key);if(old&&old.revision!==q.revision)return false;records.delete(q.key);return true;}};}
 async function server(t,targetRpe=8,extra,sets=3,dayId){
  const f=platform(t);await f.connect();const prescription={...training.defaultPrescription('bench'),sets,reps:8,weight:20,targetRpe,occurrenceId:'slot'};
  if(Array.isArray(targetRpe)){
@@ -5825,5 +5829,62 @@ for(const change of ['moveExercise','warmupSet','cardio'])for(const manual of [f
   assert.ok(await editor().refresh());
   assert.equal(s.state.writes,before+2);
   assert.deepEqual(bench(editor().feed.active).results,bench(corrected).results);
+ });
+}
+
+for(const variant of ['lost reply','replaced first','interrupted second','manual third','other edit','intact']){
+ test('two offline tabs with distinct RPE targets · '+variant,async t=>{
+  const s=await server(t,null),storage=device();
+  const a=mount(s,storage),b=mount(s,storage);
+  assert.ok(await a().refresh());assert.ok(await b().refresh());
+  s.state.offline=true;
+  await a().refresh();await b().refresh();
+  const first={...action(0,100),actualRpe:6,autoNextLoad:true,step:2.5};
+  const second={...action(1,96.375),actualRpe:6,targetRpe:7.5,autoNextLoad:true,step:2.5};
+  if(variant==='replaced first'){
+   assert.ok(await b().patch({...first,weight:95}));
+   assert.ok(await storage.acknowledgeQueuedSet(b().queuedSets[0]));
+  }
+  assert.ok(await a().patch(first));
+  assert.equal(b().queuedSets.length,variant==='replaced first'?1:0);
+  assert.ok(await b().patch(second));
+  assert.equal(storage.records.size,2);
+  assert.equal(s.state.writes,0);
+  s.state.offline=false;
+  const read=async()=> (await s.f.training.feed(client.userId)).active;
+  if(variant==='other edit'){
+   const base=await read();
+   await s.f.training.patch(client.userId,{...first,id:base.id,version:base.version,weight:99,autoNextLoad:false});
+  }else if(variant!=='intact'){
+   s.state.loseResponse=variant!=='interrupted second';
+   const partial=mount({...s,fetch:(url,init)=>{
+    if(variant==='interrupted second'&&init.method==='PATCH'&&JSON.parse(init.body).setIndex===1)throw Error('offline again');
+    return s.fetch(url,init);
+   }},storage);
+   await partial().refresh();
+   assert.equal((await read()).completedSets,1);
+   assert.equal(s.state.writes,1);
+   assert.equal(storage.records.size,variant==='interrupted second'?1:2);
+  }
+  if(variant==='manual third'){
+   const base=await read(),item=base.items[0];
+   const ctx={ownerId:client.userId,sessionId:base.id,exerciseId:'bench',occurrenceId:'slot',setIndex:2};
+   const saved={...item.results[2],targetRpe:8};
+   storage.loadWorkoutDrafts=async()=>[drafts.makeWorkoutDraft(ctx,saved,{...saved,weight:98.125,weightSource:'manual'})];
+  }
+  const retry=mount(s,storage);
+  await retry().refresh();
+  const current=await read(),item=current.items[0];
+  if(variant==='other edit'){
+   assert.equal(retry().syncIssue,true);
+   assert.equal(storage.records.size,2);assert.equal(s.state.writes,0);
+   assert.equal(item.results[0].weight,99);
+   return;
+  }
+  assert.equal(current.completedSets,2);
+  assert.deepEqual([s.state.writes,storage.records.size,retry().syncIssue],[2,0,false]);
+  assert.deepEqual(item.targetRpes,[8,7.5,8]);
+  assert.deepEqual([item.results[1].weight,item.results[1].weightSource,item.results[1].actualRpe],[96.375,'manual',6]);
+  assert.equal(item.results[2].weight,variant==='manual third'?20:100);
  });
 }

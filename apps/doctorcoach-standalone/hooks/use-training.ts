@@ -1142,17 +1142,27 @@ export function useTraining() {
     };
     let queued:QueuedSet|undefined;
     if(explicitSet){
-      const record=prepareQueuedSet(feed.ownerId,session,action,queueRef.current);
+      const owner=feed.ownerId;
+      let prior=queueRef.current;
+      let record=prepareQueuedSet(owner,session,action,prior);
       record.draftRevision=cached?.revision??null;
-      if(queueRef.current.some(q=>q.key===record.key)){setNotice('הסט כבר ממתין לסנכרון. לא נשלחה פעולה כפולה.');return null;}
+      if(prior.some(q=>q.key===record.key)){setNotice('הסט כבר ממתין לסנכרון. לא נשלחה פעולה כפולה.');return null;}
       try{
-        if(!await queueWorkoutSet(record)){
+        if(!await queueWorkoutSet(record,entries=>{
+          // Another tab can append or retire a set before this transaction.
+          // Rebuild from the durable prefix so a lost reply can be verified.
+          if(entries.length!==prior.length||entries.some((q,i)=>q.key!==prior[i].key||q.revision!==prior[i].revision)){
+            record={...prepareQueuedSet(owner,session,action,entries),revision:record.revision,draftRevision:record.draftRevision};
+            prior=entries;
+          }
+          return record;
+        })){
           try{replaceQueue(await queuedWorkoutSets(feed.ownerId));}
           catch{setSyncIssue(true);setStorageRetry(true);}
           setNotice('הסט כבר נשמר במכשיר בחלון אחר. סנכרנו לפני עריכה.');
           return null;
         }
-        queued=record;replaceQueue([...queueRef.current,record]);
+        queued=record;replaceQueue([...prior,record]);
       }catch{
         if(offlineRef.current||queueRef.current.some(q=>q.sessionId===session.id)){setNotice('לא ניתן לשמור במכשיר. הסט נשאר במסך; אל תסגרו את האפליקציה.');return null;}
         if(!ctx)return null;
