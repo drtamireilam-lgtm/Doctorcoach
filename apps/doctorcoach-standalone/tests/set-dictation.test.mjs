@@ -1846,3 +1846,49 @@ test('only the user correction supplies a new total for the next set preview',()
  assert.equal(automaticSetDraft(item,1,session,manual,true,0).weight,37.125);
  assert.equal(item.targetRpe,8);
 });
+
+for(const [initial,final,amount,unit='seconds'] of [
+ ['0 kg 2 seconds RPE 6','0 kg 2 minutes RPE 6',120],
+ ['0 קילו 2 דקות RPE 6','0 קילו 2 שניות RPE 6',2],
+ ['0 kg two minutes','0 kg two seconds RPE 6',2],
+ ['0 קילו ל־2 שניות','0 קילו ל־2 דקות RPE 6',120],
+ ['60 sec','0 kg 60 min RPE 6',60,'minutes'],
+ ['0 kg 2.05 minutes RPE 6','0 kg 2 seconds RPE 6',2],
+ ['0 kg 20 seconds RIR 2','0 kg 20 minutes RPE 2',1200]
+]){
+ test('changed duration unit needs review · '+initial,()=>{
+  const options={...opts,unit},read=createSetRecognitionReader(options);
+  const send=(transcript,isFinal)=>read({resultIndex:0,results:[{0:{transcript},isFinal}]});
+  send(initial,false);
+  send(final,false);
+  const result=send(final,true);
+  assert.equal(result.finalText,final);
+  assert.equal(parseSetDictation(result.finalText,options).values.amount,amount);
+  assert.equal(result.unitRisk,false);
+  assert.equal(result.scaleRisk,initial.includes('RIR'));
+  assert.equal(result.durationRisk,true);
+ });
+}
+
+test('split timed report keeps duration evidence across an incomplete revision and clears on recovery',()=>{
+ const read=createSetRecognitionReader({...opts,unit:'seconds'});
+ const prefix={0:{transcript:'0 kg'},isFinal:true};
+ const send=(transcript,isFinal=false)=>read({resultIndex:1,results:[prefix,{0:{transcript},isFinal}]});
+ read({resultIndex:0,results:[prefix,{0:{transcript:'2 minutes'},isFinal:false}]});
+ send('2');
+ assert.equal(send('2 seconds RPE 7').durationRisk,true);
+ assert.equal(send('120 seconds RPE 7',true).durationRisk,false);
+});
+
+test('equivalent times, ordinary extensions and unrelated counts do not add a duration check',()=>{
+ for(const [initial,final,unit='seconds'] of [
+  ['2 minutes','120 seconds'],['123 seconds','2.05 minutes'],['90 שניות','דקה וחצי'],
+  ['1 minute','1 minute and 30 seconds'],['2 minutes','3 minutes'],
+  ['2 seconds 4 minutes','2 minutes'],['','2 minutes'],['2 seconds','2 reps','reps']
+ ]){
+  const read=createSetRecognitionReader({...opts,unit});
+  const send=(phrase,isFinal)=>read({resultIndex:0,results:[{0:{transcript:'0 kg '+phrase+' RPE 6'},isFinal}]});
+  if(initial)send(initial,false);
+  assert.equal(send(final,true).durationRisk,false,initial+' → '+final);
+ }
+});

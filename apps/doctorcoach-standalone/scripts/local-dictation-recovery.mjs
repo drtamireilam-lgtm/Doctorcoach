@@ -584,5 +584,41 @@ export async function checkSpokenEffort({browser,origin,language,training,owner,
   assert.deepEqual([writeCount()-before,history[0].completedSets,saved.targetRpe],[4,3,8]);
   assert.deepEqual(saved.results.map(row=>[row.weight,row.amount,row.actualRpe]),[[100,8,6],[96.25,7,9],[12.5,8,6]]);
   console.log('PASS spoken decimal rewording, manual correction and single completed history entry',language);
+  // Both readings fit this timed exercise. Check the duration in seconds
+  // before and after a keyboard correction, then verify the sole write.
+  const timed={...prescription,unit:'seconds',reps:30};
+  program.items=[timed];
+  await training.savePlan(owner,timed);
+  const hold=await training.start(owner,{requestId:crypto.randomUUID(),before:0});
+  await tab.reload();
+  await tab.waitForFunction(id=>window.__sync?.feed.active?.id===id&&!window.__sync.busy,hold.id);
+  const seconds=he?'0 קילו 2 שניות RPE 6':'0 kg 2 seconds RPE 6';
+  const minutes=he?'0 קילו 2 דקות RPE 6':'0 kg 2 minutes RPE 6';
+  const startWrites=writeCount();
+  await tab.evaluate(([testDecimal,testPrefix])=>{Object.assign(window,{testDecimal,testPrefix});},[seconds,minutes]);
+  await voice('open').first().tap();
+  await voice('start').tap();
+  await voice('duration').waitFor({timeout:5000});
+  assert.match(await voice('duration').innerText(),he?/שניות לדקות/:/seconds and minutes/);
+  assert.equal(await voice('transcript').inputValue(),minutes);
+  await voice('review').tap();
+  assert.ok(await voice('duration').isVisible());
+  assert.deepEqual(await voice('values').locator('strong').allTextContents(),['0 kg','120','6']);
+  assert.ok(await voice('apply').isDisabled());
+  await voice('duration-check').check();
+  assert.ok(await voice('apply').isEnabled());
+  await voice('input').getByRole('button',{name:he?'תיקון התמלול':'Edit transcript'}).tap();
+  await voice('keyboard').tap();
+  await voice('transcript').fill(seconds);
+  await voice('review').tap();
+  assert.deepEqual(await voice('values').locator('strong').allTextContents(),['0 kg','2','6']);
+  assert.ok(await voice('apply').isDisabled());
+  await voice('duration-check').check();
+  assert.equal(writeCount(),startWrites);
+  await voice('apply').tap();
+  await tab.waitForFunction(()=>window.__sync.feed.active?.completedSets===1&&!window.__sync.busy);
+  const [recorded]=(await training.feed(owner)).active.items;
+  assert.deepEqual([writeCount()-startWrites,recorded.unit,recorded.results[0].amount,recorded.results[0].actualRpe],[1,'seconds',2,6]);
+  console.log('PASS spoken time unit change blocked until review, corrected two seconds saved once',language);
  }finally{await context.close();}
 }

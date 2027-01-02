@@ -1,5 +1,5 @@
 import {toKg} from './load-units.ts';
-import {recognitionBasisConflict,recognitionEffort,recognitionMass,type SetVoiceOptions} from './set-dictation.ts';
+import {recognitionBasisConflict,recognitionDuration,recognitionEffort,recognitionMass,type SetVoiceOptions} from './set-dictation.ts';
 import {readRecognitionEvent,recognitionConstructors,type DictationLanguage,type LocalRecognition,type RecognitionHost} from './consultation-dictation.ts';
 /** Explicitly consented, one-utterance browser/provider speech. Only the active
  * workout set imports this helper; clinical and program text remain local-only.
@@ -52,6 +52,7 @@ export function createSetRecognitionReader(options?:SetVoiceOptions){
  // A recognizer can first say "twelve point five kilos", then change
  // the wording, field order or result boundaries as it emits "125 kg".
  // Keep one explicit fractional mass while the next unit is incomplete.
+ let priorDuration:ReturnType<typeof recognitionDuration>=null;
  let priorMass:ReturnType<typeof recognitionMass>=null;
  let fraction:ReturnType<typeof recognitionMass>=null;
  let effort:ReturnType<typeof recognitionEffort>=null;
@@ -74,6 +75,11 @@ export function createSetRecognitionReader(options?:SetVoiceOptions){
    // If a conflicting "total" or "per side" disappears, the final
    // report will inherit the exercise setting. Never infer a conversion.
    if(options&&v.partialText&&!basisRisk)basisRisk=recognitionBasisConflict(current,options);
+   // Preserve the last unambiguous time through repeated or split
+   // revisions. Equivalent conversions like 120 sec → 2 min are safe.
+   const duration=options&&(priorDuration||v.partialText)?recognitionDuration(current,options):null;
+   const durationRisk=!!priorDuration&&!!duration&&priorDuration.unit!==duration.unit&&priorDuration.seconds!==duration.seconds;
+   if(v.partialText&&duration&&!durationRisk)priorDuration=duration;
    const shortened=candidate.startsWith(current)&&/[\p{L}\p{N}]/u.test(candidate.slice(current.length));
    // Preserve the longer hypothesis through a shorter interim revision.
    // It is only evidence for a warning, never text for review or saving.
@@ -112,6 +118,6 @@ export function createSetRecognitionReader(options?:SetVoiceOptions){
     if(v.partialText&&score&&!shortened&&!decimalRisk)effort=Number.isInteger(score.value)?null:score;
    }
    if(v.partialText&&!shortened&&!decimalRisk)candidate=current;
-   return {...v,incomplete:interim.size>0||shortened,decimalRisk,scaleRisk,unitRisk,basisRisk};
+   return {...v,incomplete:interim.size>0||shortened,decimalRisk,scaleRisk,unitRisk,basisRisk,durationRisk};
  };
 }

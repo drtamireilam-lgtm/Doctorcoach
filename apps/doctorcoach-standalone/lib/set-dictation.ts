@@ -110,6 +110,31 @@ export function recognitionEffort(text:string,options:SetVoiceOptions={unit:'rep
  return {value,unit:reserve?'rir':'rpe'};
 }
 
+// Compare a single spoken time unit across revisions. A compound hold
+// ("one minute and ten seconds") is not a switch to seconds.
+const timeLabel=new RegExp('(?<!\\p{L})(?:'+minutes+'|'+seconds+')'+after,'giu');
+const partialTime=new RegExp(before+'('+num+')\\s*('+minutes+'|'+seconds+')'+after,'iu');
+export function recognitionDuration(text:string,options:SetVoiceOptions){
+ if(options.unit==='reps'||text.length>600)return null;
+ const [label,extra]=text.matchAll(timeLabel);
+ if(!label||extra)return null;
+ const unit=unitOf(label[0]);
+ const report=readSet(text,options);
+ if(report.ok){
+  const n=report.values.amount;
+  return {unit,seconds:options.unit==='minutes'?minutesToSeconds(n):n};
+ }
+ // A partial hypothesis may not yet have a weight or effort. Use only
+ // an explicit number and time unit as evidence, never as set input.
+ const normalized=normalizeSpokenLoads(normalizeHalf(text.replace(countPrefix,'$1ל ')));
+ const match=normalized&&partialTime.exec(normalized);
+ if(!match)return null;
+ const n=number(match[1]);
+ if(n===null)return null;
+ const duration=unit==='minutes'?minutesToSeconds(n):n;
+ return Number.isInteger(duration)&&duration>0?{unit,seconds:duration}:null;
+}
+
 const labelledLoad='(?:weight|load|משקל)\\s*[:=]?\\s*('+num+')';
 const basisCue=new RegExp(before+'(?:'+basis+')'+after,'iu');
 const loadWithBasis=new RegExp(before+'(?:'+labelledLoad+'|'+num+'\\s*'+massWithHalf+')\\s+(?<basis>'+basis+')'+after,'iu');
