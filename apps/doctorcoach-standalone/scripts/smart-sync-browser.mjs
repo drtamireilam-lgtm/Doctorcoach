@@ -2279,8 +2279,32 @@ try{
   assert.equal(saved.version,active.version+2);
   assert.deepEqual(saved.items[0].results,JSON.parse(JSON.stringify(active.items[0].results)));
   assert.equal(writes,initialWrites+2);
-  await tabs.close();
   console.log('PASS: effort scale switch preserves manual load and actual effort after a conflicting response.',language);
+  // A set was added in the store. A contradictory reply must not convert
+  // the existing manual choice to an automatic suggestion.
+  await viewer.route('**/api/training',async route=>{
+   const response=await route.fetch();
+   const body=await response.json();
+   body.session.items[0].results[1].weightSource='automatic';
+   await route.fulfill({response,json:body});
+  },{times:1});
+  await viewer.getByRole('button',{name:language==='he'?'הוספת סט לאימון':'Add workout set',exact:true}).click({timeout:5000});
+  await viewer.waitForFunction(()=>!window.__sync.busy&&window.__sync.notice?.includes('לא התקבל אישור'),null,{timeout:5000});
+  assert.equal(writes,initialWrites+3);
+  assert.deepEqual(await viewer.evaluate(()=>window.__sync.feed.active),saved);
+  await viewer.reload();
+  await viewer.waitForFunction(v=>window.__sync?.feed.active?.version===v&&!window.__sync.busy,saved.version+1);
+  const added=await viewer.evaluate(()=>window.__sync.feed.active);
+  assert.equal(added.plannedSets,saved.plannedSets+1);
+  assert.deepEqual(added.items[0].results.slice(0,-1),saved.items[0].results);
+  await viewer.getByRole('button',{name:language==='he'?'הסרת הסט האחרון שטרם תועד':'Remove last untouched set',exact:true}).click({timeout:5000});
+  await viewer.waitForFunction(v=>window.__sync.feed.active.version===v&&!window.__sync.busy,added.version+1,{timeout:5000});
+  const restored=await viewer.evaluate(()=>window.__sync.feed.active);
+  assert.equal(restored.plannedSets,saved.plannedSets);
+  assert.deepEqual(restored.items[0].results,saved.items[0].results);
+  assert.equal(writes,initialWrites+4,'refresh must not resend the addition');
+  await tabs.close();
+  console.log('PASS: preserved the manual next load through a conflicting add-set reply, reload and removal.',language);
  }
  // A historical correction can commit before the connection drops. A retry
  // returns the latest workout, which may contain a newer edit to the same set.

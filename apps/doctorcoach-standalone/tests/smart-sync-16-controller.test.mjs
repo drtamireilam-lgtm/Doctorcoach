@@ -5929,3 +5929,55 @@ for(const variant of ['other exercise','later set','direct fallback','manual nex
   assert.equal(s.state.writes,before+2);
  });
 }
+
+for(const action of ['addSet','removeSet','moveExercise']){
+ for(const variant of ['valid','unchanged','lost manual load','changed RPE','lost pain','wrong target','skipped revision','cancelled']){
+  test('workout structure reply · '+action+' · '+variant,async()=>{
+   const item={...training.defaultPrescription('bench'),occurrenceId:'slot',sets:3,reps:8,weight:20,targetRpe:8,
+    targetRpes:[8,7.5,7],results:[
+     {done:true,weight:100,amount:8,weightSource:'manual',actualRpe:6,painDuring:2},
+     {done:false,weight:103.125,amount:8,weightSource:'manual',actualRpe:null},
+     {done:false,weight:20,amount:8,actualRpe:null}
+    ]};
+   const other={...structuredClone(item),occurrenceId:'other'};
+   const active={id:randomUUID(),planMode:'self',status:'active',version:3,items:[item,other],plannedSets:6,completedSets:2,
+    startedAt:'2026-12-01T10:00:00Z',finishedAt:null,before:0,after:null};
+   const reply=structuredClone(active);
+   reply.version++;
+   const [edited,untouched]=reply.items;
+   if(variant!=='unchanged'){
+    if(action==='moveExercise')reply.items.reverse();
+    else if(action==='addSet'){
+     edited.sets++;reply.plannedSets++;
+     edited.results.push({done:false,weight:20,amount:8,actualRpe:null});
+     edited.targetRpes.push(null);
+    }else{
+     edited.sets--;reply.plannedSets--;
+     edited.results.pop();edited.targetRpes.pop();
+    }
+   }
+   if(variant==='lost manual load')edited.results[1].weightSource='automatic';
+   if(variant==='changed RPE')untouched.results[0].actualRpe=9;
+   if(variant==='lost pain')delete edited.results[0].painDuring;
+   if(variant==='wrong target')edited.targetRpes[1]=8;
+   if(variant==='skipped revision')reply.version++;
+   if(variant==='cancelled'){reply.status='cancelled';reply.finishedAt='2026-12-01T10:30:00Z';}
+   const requests=[];
+   const view=mount({fetch:async(url,init)=>{
+    if(url==='/api/training/bootstrap')return Response.json({
+     program:{items:active.items,access:{canStart:true},workoutPreference:{mode:'fixed',version:0}},
+     feed:{ownerId:'owner',active,history:[],stats:{sets:0,week:0,total:0}},logs:[],favorites:[]});
+    requests.push(JSON.parse(init.body));
+    return Response.json({session:reply});
+   }},device());
+   assert.ok(await view().refresh());
+   const change={action,exerciseId:'bench',occurrenceId:'slot',...(action==='moveExercise'?{direction:1}:{})};
+   const result=await view().patch(change);
+   assert.deepEqual(requests,[{id:active.id,version:active.version,...change}]);
+   assert.deepEqual(view().feed.active,variant==='valid'?reply:active);
+   assert.deepEqual(result,variant==='valid'?reply:null);
+   assert.equal(view().feed.history.length,0);
+   if(variant!=='valid')assert.match(view().notice,/לא התקבל אישור/);
+  });
+ }
+}

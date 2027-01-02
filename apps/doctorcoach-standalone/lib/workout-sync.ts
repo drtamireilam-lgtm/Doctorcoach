@@ -1,3 +1,4 @@
+import {changeSessionSetCount,moveSessionExercise} from './session-flexibility.ts';
 import {automaticLoadAfterEdit,nextSetLoad} from './set-load.ts';
 import {unitMax,isRecord,isScore,completion,trendSourceForCorrection,exerciseOccurrenceKey,parseRpe,targetRpeForSet,TrainingError,updateSet,type SessionExercise,type SetResult,type TrainingSession} from './training.ts';
 import {cachedSetKey,setDraftFields,sameDraftFields,type SetDraftContext,type SetDraftFields} from './workout-drafts.ts';
@@ -748,6 +749,15 @@ function sameExerciseReports(previous:TrainingSession,item:SessionExercise,saved
 export function sameWorkoutSets(previous:TrainingSession,saved:TrainingSession){
  return previous.items.length===saved.items.length&&previous.items.every((item,i)=>
   !!saved.items[i]&&sameExerciseReports(previous,item,saved,saved.items[i]));
+}
+// Derive the new order or row count from the confirmed workout, using
+// the same occurrence and untouched-set rules as the training store.
+export function confirmsWorkoutStructure(previous:TrainingSession,saved:TrainingSession,payload:Record<string,unknown>){
+ if(saved?.status!=='active'||saved.version!==previous.version+1)return false;
+ const move=payload.action==='moveExercise';
+ if(!move&&(previous.planMode==='coached'||(payload.action!=='addSet'&&payload.action!=='removeSet')))return false;
+ const items=move?moveSessionExercise(previous.items,payload):changeSessionSetCount(previous.items,payload);
+ return sameWorkoutSets({...previous,items},saved);
 }
 // Applying a suggestion explicitly changes just the next row. Calculate it
 // from the confirmed performance, never from fields supplied by the reply.

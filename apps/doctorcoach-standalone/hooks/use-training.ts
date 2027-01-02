@@ -1,5 +1,5 @@
 'use client';
-import {withDraftLock,withWorkoutWriteLock,prepareQueuedSet,matchQueuedSet,matchesQueuedStart,preservesSetReports,indexWorkoutHistory,hasWorkoutRows,hasLiveFinishSummary,sameWorkoutSets,confirmsNextLoad,localWorkoutView,reconcileWorkoutQueue,type QueuedSet} from '../lib/workout-sync';
+import {withDraftLock,withWorkoutWriteLock,prepareQueuedSet,matchQueuedSet,matchesQueuedStart,preservesSetReports,indexWorkoutHistory,hasWorkoutRows,hasLiveFinishSummary,sameWorkoutSets,confirmsWorkoutStructure,confirmsNextLoad,localWorkoutView,reconcileWorkoutQueue,type QueuedSet} from '../lib/workout-sync';
 import {queueWorkoutSet,queuedWorkoutSets,acknowledgeQueuedSet} from '../lib/workout-sync-cache';
 import {matchesCompletedSetCorrection,type CompletedSetCorrection} from '../lib/completed-workout-corrections';
 import {affectsNextLoadPreview,cachedSetKey,draftRecovery,sameDraftFields,recoveredSetFields,makeWorkoutDraft,type IncompleteEffort,type SetDraftReview,type CachedSetDraft,type SetDraftContext} from '../lib/workout-drafts';
@@ -1241,6 +1241,8 @@ export function useTraining() {
         throw error;
       });
       const receipt=result.session;
+      if((action.action==='moveExercise'||action.action==='addSet'||action.action==='removeSet')&&
+         !confirmsWorkoutStructure(session,receipt,payload))throw unconfirmedWorkout();
       // Switching RPE/RIR changes only the display scale of one occurrence.
       // Preserve canonical RPE values and any manual load for the next set.
       if(action.action==='effortScale'){
