@@ -2832,6 +2832,12 @@ try{
    program.items=mixed?[prescription,walk]:[walk];
    for(const item of program.items)await f.training.savePlan(client.userId,item);
    const dashboard=origin+'/?lang='+language+'&dashboard';
+   // StartDialog loads the optional readiness panel. The default empty
+   // JSON response lacks its required records array and account scope.
+   await tab.route('**/api/wellness',route=>route.fulfill({json:{
+    viewerId:client.userId,ownerId:client.userId,self:true,today:'2027-01-02',records:[],
+    canNutrition:false,canPlan:false,canReturn:false,summary:null,nutritionShared:false,
+   }}));
    await tab.route('**/api/activity*',route=>route.fulfill({status:503,json:{error:'synthetic only'}}));
    await tab.goto(dashboard);
    await tab.locator('.training-dashboard .workspace-heading button.primary').click({timeout:8000});
@@ -2864,6 +2870,8 @@ try{
    if(mixed)assert.ok((await tab.locator('.dashboard-last').innerText({timeout:8000})).includes(label));
    else assert.equal((await tab.locator('.last-session-number').textContent({timeout:8000})).trim(),language==='he'?'1פעילויות אירובי שהושלמו':'1Cardio activities completed');
    console.log('PASS: cardio counts from plan through resume, finish and dashboard',mixed?'mixed':'cardio only',language);
+  }catch(error){
+   console.error('Synthetic cardio screen',language,mixed,errors,await tab.locator('body').innerText({timeout:2000}).catch(()=>''));throw error;
   }finally{await tab.close();f=previous;program.items=items;}
  }
  // A stale tab can advance the workout revision before a queued RPE
