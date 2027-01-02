@@ -686,3 +686,15 @@ The controller now checks device storage under the workout write lock for all ex
 - All six cases failed the write-order check on the parent. The local controller harness used simulated HTTP and storage with the application calculation and exercise functions. After the change, all 324 focused tests passed, including automatic and manual variants of all three actions.
 - The mobile Chromium fixture uses a disposable database, shared IndexedDB and two pages at 320 × 680 in each language. Simulate an offline event, queue the correction through the controller, close that tab, click Move later in the other tab and sync through the review control. Check 97.5 kg before retrying the reorder and after reload, with one correction and one reorder. Both test scripts passed syntax checks. Browser, build and database results are linked on draft #158.
 - Physical iPhone and Android recovery remains open pending devices and an approved matching LAB build. No live accounts, external provider or real connection loss were involved.
+
+## 2 January 2027 · Two offline tabs, different RPE targets and an interrupted reconnect
+
+[Fix and regressions](https://github.com/drtamireilam-lgtm/Doctorcoach/commit/30c4397500fc1910245519a2558baf31f6830ea1) on 19a82c7f, based on isolated LAB v190 (b21c4716).
+
+Open a personal three-set workout with no target in two tabs. Offline, record 100 kg × 8 with target 8 and actual 6 in the first tab. In the stale tab record 96.375 kg × 8 with target 7.5 and actual 6. Lose the first reply after commit or interrupt the second request. On reload, the first report had established 8 as a shared target, but the second tab had prepared its edit without a record of the first. Only one set reached the server and the other remained pending for review.
+
+The same IndexedDB transaction now checks the unique key, reads the owner's earlier entries and appends the edit. If the keys or revisions differ from the tab's snapshot, the controller rebuilds the replay evidence before insertion. Existing checks still require matching workout, revision and confirmed reports. This does not reconstruct missing evidence in old queued entries or coordinate independent devices.
+
+- Four cases failed on the parent. All six passed after the change, including replacement of the earlier entry, manual third-set protection, uninterrupted sync and a genuine competing server edit. The latter remains a conflict. The local Node 24.24.0 suite passed 330 focused tests using simulated HTTP and storage.
+- The mobile Chromium fixture uses two pages sharing IndexedDB and a disposable database at 320 × 680 in each language. Go offline, queue both sets, close the first page, drop the first committed reply, then reload. Expect exactly two writes, no pending copies, targets 8 / 7.5 / 8, the manual 96.375 kg and a 100 kg third-set suggestion at a 2.5 kg increment. Both test scripts passed syntax checks. CI links are on draft #158.
+- No dedicated physical phones or matching approved LAB deployment were available. Device-level network interruption, background eviction and recovery remain unverified. Only synthetic accounts and reports were used.
