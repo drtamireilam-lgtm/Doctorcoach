@@ -662,3 +662,15 @@ The controller compares correction and check-in replies with the current history
 - Ten synthetic cases failed on the parent. The fix passed all 16 new cases and 294 focused tests in total on Node 24.24.0, using a local controller harness with simulated storage and HTTP responses. The cases include both a captured callback and an editor using the refreshed controller.
 - The mobile browser fixture uses a disposable database. Lose a 104 kg correction response, correct to 106 kg on another simulated device, refresh, then inject 104 kg at that same revision on retry. The editor must retain 104 kg for review, history must keep 106 kg and the retry must add no revision. The script passed syntax checking. Playwright and the full database suite run in CI, linked on draft #158.
 - Physical iPhone and Android recovery remains unverified without test devices and a matching approved LAB deployment. No real user data or external services were used in the scenario.
+
+## 2 January 2027 · Changing between RPE and RIR during a workout
+
+[Fix and regressions](https://github.com/drtamireilam-lgtm/Doctorcoach/commit/289c8009bb69f6aa03871ab24cdefff0758309b3) on d2f4197e, based on isolated LAB v190 (b21c4716).
+
+A successful HTTP response to a scale switch could replace a manual 103.125 kg next set with 105 kg, change the reported RPE or even dismiss the active session. We reproduced this by injecting contradictory responses into the controller. No live incident or database corruption was observed.
+
+The controller now accepts a switch only when the next active revision confirms the requested scale for the selected occurrence and retains the set reports. An inconsistent response leaves the last confirmed workout visible and asks for a refresh. The server may already have saved the switch.
+
+- On the parent, both valid responses passed and all 22 contradictory cases failed. After the fix all 24 cases passed in both directions, including duplicate exercise occurrences, per-set targets, actual effort, pain, manual load provenance and unexpected closure. Local Node 24.24.0 verification passed 318 focused tests in total with simulated HTTP and storage.
+- The mobile Chromium regression uses a disposable database and the exercise settings control at 320 × 680 in Hebrew and English. Log 100 kg × 8 with target 8 and actual 6, save 103.125 kg manually on the second set, switch to RIR and change only the returned weight to 105 kg. Check that the prior reports remain visible in controller state. Reload to confirm the saved scale without another write, then switch back to RPE and verify the reports. Both scripts passed syntax checks. See draft #158 for browser and build results.
+- Physical iPhone and Android checks require dedicated devices and a matching approved LAB build. No external account or service was used for this scenario.
