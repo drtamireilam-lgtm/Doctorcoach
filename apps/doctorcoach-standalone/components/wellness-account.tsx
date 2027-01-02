@@ -1,5 +1,6 @@
 'use client';
 import {createContext,useCallback,useContext,useEffect,useState,type ReactNode} from 'react';
+import {saveWorkoutReadiness} from '../lib/pre-workout-readiness';
 import {careRequest,CareRequestError} from '../hooks/use-care';
 import type {CareBundle} from '../lib/care';
 import type {WellnessBundle} from '../lib/wellness';
@@ -103,6 +104,11 @@ export function WellnessAccount({bundle,status,trainingOwner,onBlocked,children}
  const save:Save=async payload=>{
   try{
    if(!viewer)throw new CareRequestError('יש לטעון מחדש.',401);
+   if(trainingOwner!==undefined&&payload.kind==='readiness'){
+    if(viewer!==trainingOwner)throw new CareRequestError('יש לטעון מחדש.',401);
+    // Await here so a denial during confirmation also clears this editor.
+    return await saveWorkoutReadiness(payload,trainingOwner,en);
+   }
    const result=await careRequest<WellnessBundle>('/api/wellness',{...payload,expectedViewerId:viewer});
    if(result.viewerId!==viewer)throw new CareRequestError('יש לטעון מחדש.',401);
    if(mismatched(result))throw new CareRequestError('יש לטעון מחדש.',403);

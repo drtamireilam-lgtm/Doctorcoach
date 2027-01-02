@@ -2873,6 +2873,50 @@ try{
    assert.deepEqual(methods,Array(5).fill('GET'));
    assert.equal(writes,before);
    console.log('PASS: start dialog retained pain during readiness retries and blocked unverified accounts',language);
+   // The server might have committed before the response was lost. A
+   // successful but stale response must not dismiss the edited report.
+   for(const outcome of ['lost','stale','denied']){
+    const calls=[];
+    let current=valid;
+    const intercept=route=>{
+     const request=route.request();
+     calls.push(request.method());
+     if(request.method()==='GET')return route.fulfill({json:current});
+     const body=request.postDataJSON();
+     if(outcome==='lost'){
+      current={...valid,records:[{...report,version:2,data:body.data}]};
+      return route.abort('internetdisconnected');
+     }
+     if(outcome==='denied')current={...valid,ownerId:'another-synthetic-owner'};
+     return route.fulfill({json:valid});
+    };
+    await tab.route('**/api/wellness',intercept);
+    await open();
+    await dialog.locator('[data-readiness-saved] + button').click();
+    const editor=dialog.locator('form.care-form').filter({has:tab.locator('input[type=number]')});
+    const energy=editor.locator('input[type=number]').nth(1);
+    await energy.fill('9');
+    await editor.locator('button[type=submit]').click();
+    if(outcome==='lost'){
+     await saved.waitFor();
+     assert.ok((await saved.innerText()).includes(language==='en'?'Energy 9/10':'אנרגיה 9/10'));
+     assert.equal(await editor.count(),0);
+     await expect.poll(()=>start.isEnabled()).toBe(true);
+    }else if(outcome==='stale'){
+     const alert=await editor.getByRole('alert').innerText();
+     assert.ok(alert.includes(language==='en'?'couldn’t confirm':'לא ניתן לאשר'));
+     assert.equal(await energy.inputValue(),'9');
+     assert.equal(await start.isDisabled(),true);
+    }else{
+     await dialog.locator('[data-wellness-account-changed]').waitFor();
+     assert.equal(await editor.count(),0);
+     await expect.poll(()=>start.isDisabled()).toBe(true);
+    }
+    assert.deepEqual(calls,['GET','POST','GET']);
+    assert.equal(writes,before);
+    await tab.unroute('**/api/wellness',intercept);
+    console.log('PASS: pre-workout readiness save checked once',outcome,language);
+   }
   }finally{await tab.close();f=previous;program.items=items;}
  }
  // Count real sets and cardio activities consistently on both sides of a save.
