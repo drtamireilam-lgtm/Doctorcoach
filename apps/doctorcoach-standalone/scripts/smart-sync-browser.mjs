@@ -2727,6 +2727,50 @@ try{
    console.log('PASS: independent offline tabs recovered distinct RPE targets after a lost reply with exactly two writes.',language);
   }finally{await tabs.close();f=previous;program.items=items;}
  }
+ // Swap another movement to the same exercise as a recorded bench press.
+ // A broken reply must not silently change the original manual load.
+ {
+  const previous=f,items=program.items;
+  const tabs=await browser.newContext({viewport:{width:320,height:680},hasTouch:true});
+  try{
+   f=await freshFixture();
+   program.items=[prescription,{...defaultPrescription('goblet'),occurrenceId:'extra',sets:2,reps:8,weight:12,targetRpe:8}];
+   for(const item of program.items)await f.training.savePlan(client.userId,item);
+   let active=await f.training.start(client.userId,{requestId:randomUUID(),before:0});
+   const set={id:active.id,action:'set',exerciseId:'bench',occurrenceId:prescription.occurrenceId,amount:8,weightSource:'manual',targetRpe:8};
+   active=await f.training.patch(client.userId,{...set,version:active.version,setIndex:0,done:true,weight:100,actualRpe:6});
+   active=await f.training.patch(client.userId,{...set,version:active.version,setIndex:1,done:false,weight:103.125,actualRpe:null});
+   const viewer=await tabs.newPage();
+   viewer.on('pageerror',e=>errors.push(e.message));
+   await viewer.goto(origin+'/?lang='+language);
+   await viewer.waitForFunction(id=>window.__sync?.feed.active?.id===id&&!window.__sync.busy,active.id);
+   const before=writes;
+   await viewer.route('**/api/training',async route=>{
+    const response=await route.fetch();
+    const body=await response.json();
+    body.session.items.find(i=>i.occurrenceId===prescription.occurrenceId).results[1].weightSource='automatic';
+    await route.fulfill({response,json:body});
+   },{times:1});
+   const swap={action:'swap',exerciseId:'goblet',occurrenceId:'extra',replacementId:'bench',confirmed:true,reason:'preference'};
+   assert.equal(await viewer.evaluate(edit=>window.__sync.patch(edit),swap),null);
+   await viewer.waitForFunction(()=>!window.__sync.busy&&window.__sync.notice?.includes('לא התקבל אישור'),null,{timeout:5000});
+   assert.deepEqual(await viewer.evaluate(()=>window.__sync.feed.active.items),JSON.parse(JSON.stringify(active.items)));
+   await viewer.reload();
+   await viewer.waitForFunction(v=>window.__sync?.feed.active?.version===v&&!window.__sync.busy,active.version+1);
+   const restored=await viewer.evaluate(()=>window.__sync.feed.active);
+   assert.equal(writes,before+1);
+   assert.equal(restored.items.filter(i=>i.exerciseId==='bench').length,2);
+   const extra=restored.items.find(i=>i.occurrenceId==='extra');
+   assert.ok(extra.results.every(row=>row.weight===null&&!row.done));
+   assert.equal(extra.targetRpe,8);
+   const reverted=await viewer.evaluate(edit=>window.__sync.patch(edit),{...swap,exerciseId:'bench',replacementId:'goblet'});
+   assert.equal(reverted.items.find(i=>i.occurrenceId==='extra').exerciseId,'goblet');
+   const original=session=>session.items.find(i=>i.occurrenceId===prescription.occurrenceId).results;
+   for(const session of [restored,reverted])assert.deepEqual(original(session),JSON.parse(JSON.stringify(original(active))));
+   assert.equal(writes,before+2);
+   console.log('PASS: exercise swap and reload preserved manual load and actual effort on the original occurrence.',language);
+  }finally{await tabs.close();f=previous;program.items=items;}
+ }
  // A cardio save can commit while its response loses a manual strength
  // load. A fresh read must recover both reports without replaying the save.
  {

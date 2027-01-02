@@ -1,7 +1,8 @@
+import {customId,customPrescription} from './custom-exercise-types.ts';
 import {applyCardioAction} from './cardio-player.ts';
 import {changeSessionSetCount,moveSessionExercise} from './session-flexibility.ts';
 import {automaticLoadAfterEdit,nextSetLoad} from './set-load.ts';
-import {unitMax,isRecord,isScore,completion,trendSourceForCorrection,exerciseOccurrenceKey,parseRpe,targetRpeForSet,TrainingError,updateSet,type SessionExercise,type SetResult,type TrainingSession} from './training.ts';
+import {defaultPrescription,sameEffortAndRest,unitMax,isRecord,isScore,completion,trendSourceForCorrection,exerciseOccurrenceKey,parseRpe,targetRpeForSet,TrainingError,updateSet,type SessionExercise,type SetResult,type TrainingSession} from './training.ts';
 import {cachedSetKey,setDraftFields,sameDraftFields,type SetDraftContext,type SetDraftFields} from './workout-drafts.ts';
 // Keep the queue check, HTTP write and acknowledgement together across tabs.
 // Do not wait and run a captured edit against a potentially finished workout.
@@ -759,6 +760,37 @@ export function confirmsWorkoutStructure(previous:TrainingSession,saved:Training
  if(!move&&(previous.planMode==='coached'||(payload.action!=='addSet'&&payload.action!=='removeSet')))return false;
  const items=move?moveSessionExercise(previous.items,payload):changeSessionSetCount(previous.items,payload);
  return sameWorkoutSets({...previous,items},saved);
+}
+// A swap resets load and warm-ups only in the selected slot. Check the
+// untouched occurrences by position even if two use the same exercise ID.
+export function confirmsExerciseSwap(previous:TrainingSession,saved:TrainingSession,item:SessionExercise,payload:Record<string,unknown>){
+ const id=payload.replacementId,index=previous.items.indexOf(item);
+ if(saved?.status!=='active'||saved.version!==previous.version+1||payload.confirmed!==true||
+    typeof id!=='string'||id===item.exerciseId||id.startsWith('cardio:')||item.cardio||index<0||
+    previous.items.length!==saved.items.length)return false;
+ const recorded=(row:SetResult)=>row.done||(row.painDuring??0)>0;
+ if(item.results.some(recorded)||item.warmupResults?.some(recorded))return false;
+ const next=saved.items[index];
+ if(saved.planMode!==previous.planMode||saved.programId!==previous.programId||
+    next.swappedFrom!==(item.swappedFrom??item.name)||next.prescribedPosition!==item.prescribedPosition||
+    (item.prescription&&next.prescription?.exerciseId!==item.prescription.exerciseId)||
+    next.exerciseId!==id||next.occurrenceId!==item.occurrenceId||next.cardio||next.cardioResult||
+    next.swappedFromExerciseId!==(item.swappedFromExerciseId??item.exerciseId)||next.swapReason!==payload.reason||
+    next.weight!==0||next.weightUnspecified!==true||next.load||next.warmupSets?.length||next.warmupResults?.length)return false;
+ if(previous.planMode==='coached'&&(!item.approvedSubstitutions?.includes(id)||next.unit!==item.unit))return false;
+ // A self-directed legacy swap can change units. In that case the
+ // replacement supplies the dose rather than the old exercise.
+ // A program-scoped import may only exist in the original prescription.
+ const original=item.prescription?.exerciseId===id&&item.prescription.customExercise?item.prescription:null;
+ if((original||customId(id))?next.customExercise?.id!==id:next.customExercise!=null)return false;
+ const defaults=original??(next.customExercise?customPrescription(next.customExercise):defaultPrescription(id));
+ const dose=defaults.unit===item.unit?item:defaults;
+ if(next.unit!==defaults.unit||next.reps!==dose.reps||(next.repsMax??null)!==(dose.repsMax??null)||
+    next.effortScale!==dose.effortScale||next.side!==dose.side||!sameEffortAndRest(dose,next)||
+    !next.results.every((row,i)=>!row.done&&row.weight===null&&row.weightSource==null&&
+      row.actualRpe==null&&row.painDuring==null&&row.amount===(dose.setReps?.[i]?.min??dose.reps)&&
+      next.setReps?.[i]?.min===dose.setReps?.[i]?.min&&next.setReps?.[i]?.max===dose.setReps?.[i]?.max))return false;
+ return previous.items.every((prior,i)=>i===index||sameExerciseReports(previous,prior,saved,saved.items[i]));
 }
 // A cardio action returns the whole workout. Reconstruct just its effect
 // at the server checkpoint so a partial reply cannot replace strength

@@ -6036,3 +6036,79 @@ for(const variant of ['start','pause','checkpoint','recover','resume','finish','
   if(!valid)assert.match(view().notice,/לא התקבל אישור/);
  });
 }
+
+for(const variant of ['valid','coached','custom','original import','different unit','repeated swap','unchanged','wrong replacement','wrong occurrence','reordered',
+ 'lost manual load','changed RPE','lost pain','wrong target','missing targets','wrong reps','transferred load','carried warmup','wrong origin',
+ 'unapproved','recorded set','pain in warmup','missing original','skipped revision','cancelled']){
+ test('exercise swap response · '+variant,async()=>{
+  const custom=variant==='custom',timed=variant==='different unit',coached=['coached','unapproved'].includes(variant);
+  const restoring=variant==='original import';
+  const replacementId=restoring?'import-0123456789abcdef':custom?'custom-'+randomUUID():timed?'balance':'barbell-bench';
+  const base={...training.defaultPrescription('bench'),sets:2,reps:8,weight:20,targetRpe:8,targetRpes:[8,7.5],
+   setReps:[{min:8,max:10},{min:6,max:8}],warmupSets:[{weight:10,amount:6}]};
+  const item={...base,occurrenceId:'slot',prescription:base,name:'Bench',warmupResults:[{weight:10,amount:6,done:false}],
+   results:[{done:false,weight:20,amount:8},{done:false,weight:20,amount:6}]};
+  if(coached)item.approvedSubstitutions=variant==='coached'?[replacementId]:['goblet'];
+  if(variant==='repeated swap'){
+   item.swappedFromExerciseId='goblet';item.swappedFrom='Goblet';
+   item.prescription={...base,exerciseId:'goblet'};
+  }
+  if(restoring){
+   item.swappedFromExerciseId=replacementId;item.swappedFrom='Imported';
+   item.prescription={...base,exerciseId:replacementId,customExercise:{name:'Imported',id:replacementId,unit:'reps'}};
+  }
+  if(variant==='recorded set')item.results[0].done=true;
+  if(variant==='pain in warmup')item.warmupResults[0].painDuring=3;
+  const other={...structuredClone(item),occurrenceId:'other',results:[
+   {done:true,weight:100,amount:8,weightSource:'manual',actualRpe:6,painDuring:2},
+   {done:false,weight:103.125,amount:6,weightSource:'manual',actualRpe:null}
+  ]};
+  const active={id:randomUUID(),planMode:coached?'coached':'self',status:'active',version:4,items:[item,other],plannedSets:4,completedSets:variant==='recorded set'?2:1,
+   startedAt:'2026-12-01T10:00:00Z',finishedAt:null,before:0,after:null};
+  const reply=structuredClone(active);
+  reply.version++;
+  const [changed,untouched]=reply.items;
+  if(variant!=='unchanged'){
+   if(timed)Object.assign(changed,{unit:'seconds',reps:25,setReps:undefined,targetRpe:null,targetRpes:undefined});
+   if(restoring)changed.customExercise=item.prescription.customExercise;
+   if(custom)changed.customExercise={name:'Custom',id:replacementId,unit:'reps'};
+   Object.assign(changed,{name:'Replacement',exerciseId:replacementId,swappedFromExerciseId:item.swappedFromExerciseId??'bench',
+    swappedFrom:item.swappedFrom??item.name,swapReason:'preference',weight:0,weightUnspecified:true,warmupSets:[],warmupResults:[],
+    approvedSubstitutions:coached?['bench']:undefined,
+    results:[0,1].map(i=>({done:false,weight:null,amount:changed.setReps?.[i].min??changed.reps,actualRpe:null}))});
+  }
+  if(variant==='wrong replacement')changed.exerciseId='goblet';
+  if(variant==='wrong occurrence')changed.occurrenceId='third';
+  if(variant==='reordered')reply.items.reverse();
+  if(variant==='lost manual load')untouched.results[1].weightSource='automatic';
+  if(variant==='changed RPE')untouched.results[0].actualRpe=9;
+  if(variant==='lost pain')delete untouched.results[0].painDuring;
+  if(variant==='wrong target')changed.targetRpes[1]=8;
+  if(variant==='missing targets')delete changed.targetRpes;
+  if(variant==='wrong reps')changed.results[1].amount=8;
+  if(variant==='transferred load')changed.results[0].weight=20;
+  if(variant==='carried warmup'){changed.warmupSets=item.warmupSets;changed.warmupResults=item.warmupResults;}
+  if(variant==='recorded set')reply.completedSets=1;
+  if(variant==='missing original')delete changed.prescription;
+  if(variant==='wrong origin')changed.swappedFromExerciseId='goblet';
+  if(variant==='skipped revision')reply.version++;
+  if(variant==='cancelled'){reply.status='cancelled';reply.finishedAt='2026-12-01T10:30:00Z';}
+  const requests=[];
+  const view=mount({fetch:async(url,init)=>{
+   if(url==='/api/training/bootstrap')return Response.json({
+    program:{items:active.items,access:{canStart:true},workoutPreference:{mode:'fixed',version:0}},
+    feed:{ownerId:'owner',active,history:[],stats:{sets:0,week:0,total:0}},logs:[],favorites:[]});
+   requests.push(JSON.parse(init.body));
+   return Response.json({session:reply});
+  }},device());
+  assert.ok(await view().refresh());
+  const edit={action:'swap',exerciseId:'bench',occurrenceId:'slot',replacementId,reason:'preference',confirmed:true};
+  const saved=await view().patch(edit);
+  const valid=['valid','coached','custom','original import','different unit','repeated swap'].includes(variant);
+  assert.deepEqual(requests,[{id:active.id,version:active.version,...edit}]);
+  assert.equal(!!saved,valid);
+  assert.deepEqual(view().feed.active,valid?JSON.parse(JSON.stringify(reply)):active);
+  assert.equal(view().feed.history.length,0);
+  if(!valid)assert.match(view().notice,/לא התקבל אישור/);
+ });
+}

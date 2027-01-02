@@ -1,5 +1,5 @@
 'use client';
-import {withDraftLock,withWorkoutWriteLock,prepareQueuedSet,matchQueuedSet,matchesQueuedStart,preservesSetReports,indexWorkoutHistory,hasWorkoutRows,hasLiveFinishSummary,sameWorkoutSets,confirmsWorkoutStructure,confirmsCardioAction,confirmsNextLoad,localWorkoutView,reconcileWorkoutQueue,type QueuedSet} from '../lib/workout-sync';
+import {withDraftLock,withWorkoutWriteLock,prepareQueuedSet,matchQueuedSet,matchesQueuedStart,preservesSetReports,indexWorkoutHistory,hasWorkoutRows,hasLiveFinishSummary,sameWorkoutSets,confirmsWorkoutStructure,confirmsExerciseSwap,confirmsCardioAction,confirmsNextLoad,localWorkoutView,reconcileWorkoutQueue,type QueuedSet} from '../lib/workout-sync';
 import {queueWorkoutSet,queuedWorkoutSets,acknowledgeQueuedSet} from '../lib/workout-sync-cache';
 import {matchesCompletedSetCorrection,type CompletedSetCorrection} from '../lib/completed-workout-corrections';
 import {affectsNextLoadPreview,cachedSetKey,draftRecovery,sameDraftFields,recoveredSetFields,makeWorkoutDraft,type IncompleteEffort,type SetDraftReview,type CachedSetDraft,type SetDraftContext} from '../lib/workout-drafts';
@@ -1243,6 +1243,9 @@ export function useTraining() {
       const receipt=result.session;
       if((action.action==='moveExercise'||action.action==='addSet'||action.action==='removeSet')&&
          !confirmsWorkoutStructure(session,receipt,payload))throw unconfirmedWorkout();
+      if(action.action==='swap'&&(!affected||!confirmsExerciseSwap(session,receipt,affected,payload))){
+        throw unconfirmedWorkout();
+      }
       if(action.action==='cardio'&&(!affected||!confirmsCardioAction(session,receipt,affected,payload))){
         throw unconfirmedWorkout();
       }
