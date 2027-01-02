@@ -36,7 +36,7 @@ const prescription={...defaultPrescription('bench'),occurrenceId:'synthetic-slot
 await f.training.savePlan(client.userId,prescription);
 const started=await f.training.start(client.userId,{requestId:randomUUID(),before:0});
 await writeFile(join(dir,'index.html'),'<html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><div id="root"></div><script type="module" src="/main.tsx"></script></html>');
-await writeFile(join(dir,'main.tsx'),`import React from 'react';import {createRoot} from 'react-dom/client';import {useTraining} from '../../hooks/use-training';import {WorkoutSyncStatus} from '../../components/workout-sync-status';import {WorkoutWorkspace} from '../../components/training-workspace';import {LanguageProvider,Localize} from '../../components/language-provider';import * as cache from '../../lib/workout-sync-cache';import {loadWorkoutDrafts} from '../../lib/workout-draft-cache';
+await writeFile(join(dir,'main.tsx'),`import React from 'react';import {createRoot} from 'react-dom/client';import {useTraining} from '../../hooks/use-training';import {WorkoutSyncStatus} from '../../components/workout-sync-status';import {TrainingDashboard,WorkoutWorkspace} from '../../components/training-workspace';import {LanguageProvider,Localize} from '../../components/language-provider';import * as cache from '../../lib/workout-sync-cache';import {loadWorkoutDrafts} from '../../lib/workout-draft-cache';
 import {CompletedWorkoutCorrection} from '../../components/completed-workout-correction';
 import {WorkoutFollowupForm} from '../../components/workout-context';
 import {HomeWorkoutFollowup} from '../../components/home-workout-followup';
@@ -44,6 +44,7 @@ const checkinId=new URLSearchParams(location.search).get('checkin');
 const correctId=new URLSearchParams(location.search).get('correct');
 const onDraftChange=dirty=>{window.__workoutDirty=dirty;};
 function App(){const c=useTraining();window.__sync=c;window.__cache=cache;window.__drafts=loadWorkoutDrafts;
+ if(new URLSearchParams(location.search).has('dashboard'))return c.auth==='ready'?<TrainingDashboard controller={c} go={()=>false}/>:null;
  if(checkinId==='home'){
   return c.auth==='ready'&&c.feed.ownerId&&!c.feed.active?<HomeWorkoutFollowup key={'home-followup:'+c.feed.ownerId} controller={c} go={()=>false}/>:null;
  }
@@ -2819,6 +2820,51 @@ try{
    assert.equal(writes,before+2);
    console.log('PASS: mixed workout recovered cardio once and retained manual strength load through a results edit.',language);
   }finally{await tabs.close();f=previous;program.items=items;}
+ }
+ // Count real sets and cardio activities consistently on both sides of a save.
+ for(const mixed of [false,true]){
+  const previous=f,items=program.items;
+  const tab=await browser.newPage({viewport:{width:390,height:844},hasTouch:true});
+  tab.on('pageerror',e=>errors.push(e.message));
+  try{
+   f=await freshFixture();
+   const walk={...defaultPrescription('cardio:walking'),occurrenceId:'walk'};
+   program.items=mixed?[prescription,walk]:[walk];
+   for(const item of program.items)await f.training.savePlan(client.userId,item);
+   const dashboard=origin+'/?lang='+language+'&dashboard';
+   await tab.route('**/api/activity*',route=>route.fulfill({status:503,json:{error:'synthetic only'}}));
+   await tab.goto(dashboard);
+   await tab.locator('.training-dashboard .workspace-heading button.primary').click({timeout:8000});
+   const plan=tab.locator('[data-cardio-plan]');
+   assert.equal(await plan.innerText({timeout:8000}),language==='he'?(mixed?'3 סטים · פעילות אירובית אחת':'פעילות אירובית אחת'):(mixed?'3 sets · 1 cardio activity':'1 cardio activity'));
+   await tab.goto('about:blank');
+   let active=await f.training.start(client.userId,{requestId:randomUUID(),before:0});
+   const save=async edit=>{active=await f.training.patch(client.userId,{id:active.id,version:active.version,...edit});};
+   if(mixed)for(let setIndex=0;setIndex<3;setIndex++)await save({action:'set',exerciseId:'bench',occurrenceId:prescription.occurrenceId,setIndex,amount:8,weight:100,weightSource:'manual',targetRpe:8,actualRpe:6,done:true});
+   const cardio=command=>({action:'cardio',command,actionId:randomUUID(),exerciseId:walk.exerciseId,occurrenceId:walk.occurrenceId});
+   await save(cardio('start'));
+   if(mixed)await save(cardio('pause'));else await save({...cardio('finish'),metrics:{durationSeconds:600,rpe:6.5}});
+   assert.equal(active.plannedSets,mixed?3:0);
+   const label=(language==='he'?'פעילויות אירובי שהושלמו':'Cardio completed')+' · '+(mixed?'0/1':'1/1');
+   await tab.goto(dashboard);
+   assert.ok((await tab.locator('.resume-banner p').innerText({timeout:8000})).includes(label));
+   await tab.goto(origin+'/?lang='+language);
+   await tab.waitForFunction(id=>window.__sync?.feed.active?.id===id&&!window.__sync.busy,active.id);
+   assert.ok((await tab.locator('.workout-summary').innerText({timeout:8000})).includes(label));
+   await tab.locator('#workout-finish-card .primary').click({timeout:8000});
+   const summary=tab.getByRole('dialog').locator('.finish-summary');
+   assert.ok((await summary.locator('[data-cardio-progress]').innerText({timeout:5000})).includes(label));
+   assert.equal(await summary.locator('[data-incomplete-cardio]').count(),Number(mixed));
+   assert.equal(await summary.locator('.workout-finish-stats bdi').count(),Number(mixed));
+   assert.equal(await summary.locator('.finish-set-details').count(),Number(mixed));
+   await tab.goto('about:blank');
+   await save({action:'finish',after:0});
+   await tab.goto(dashboard);
+   await tab.waitForFunction(id=>window.__sync?.feed.history[0]?.id===id,active.id);
+   if(mixed)assert.ok((await tab.locator('.dashboard-last').innerText({timeout:8000})).includes(label));
+   else assert.equal((await tab.locator('.last-session-number').textContent({timeout:8000})).trim(),language==='he'?'1פעילויות אירובי שהושלמו':'1Cardio activities completed');
+   console.log('PASS: cardio counts from plan through resume, finish and dashboard',mixed?'mixed':'cardio only',language);
+  }finally{await tab.close();f=previous;program.items=items;}
  }
  // A stale tab can advance the workout revision before a queued RPE
  // correction, even when it only edits a different exercise.
