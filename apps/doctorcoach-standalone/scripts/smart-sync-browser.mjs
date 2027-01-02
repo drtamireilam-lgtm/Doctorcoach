@@ -2703,9 +2703,9 @@ try{
    console.log('PASS: independent offline tabs recovered distinct RPE targets after a lost reply with exactly two writes.',language);
   }finally{await tabs.close();f=previous;program.items=items;}
  }
- // A second tab can miss an offline RPE correction. Reordering first
- // would advance the workout revision and suppress the next-load update.
- {
+ // A stale tab can advance the workout revision before a queued RPE
+ // correction, even when it only edits a different exercise.
+ for(const change of ['reorder','autosave']){
   const previous=f,items=program.items;
   const tabs=await browser.newContext({viewport:{width:320,height:680},hasTouch:true});
   try{
@@ -2730,6 +2730,26 @@ try{
    await editor.waitForFunction(()=>window.__sync.queuedSets.length===1&&!window.__sync.busy);
    await editor.close();
    assert.equal(await viewer.evaluate(()=>window.__sync.queuedSets.length),0);
+   if(change==='autosave'){
+    const other=viewer.locator('.session-exercise').nth(1);
+    const toggle=other.locator('.exercise-disclosure-toggle');
+    if(await toggle.getAttribute('aria-expanded')==='false')await toggle.click();
+    const weight=other.locator('.set-line .smart-set-fields input:not([type=range])').first();
+    await weight.fill('32.625');await weight.blur();
+    await viewer.waitForFunction(()=>window.__sync.queuedSets.length===1&&!window.__sync.busy,null,{timeout:8000});
+    assert.equal(writes,before);
+    await viewer.evaluate(()=>window.__sync.refresh());
+    await viewer.waitForFunction(()=>!window.__sync.busy&&!window.__sync.queuedSets.length&&
+     window.__sync.feed.active.items[1].results[0].weight===32.625,null,{timeout:10000});
+    await viewer.reload();
+    await viewer.waitForFunction(id=>window.__sync?.feed.active?.id===id&&!window.__sync.busy,active.id);
+    const saved=await viewer.evaluate(()=>window.__sync.feed.active);
+    const [source,next]=saved.items[0].results,edited=saved.items[1].results[0];
+    assert.deepEqual([writes-before,saved.version,saved.completedSets,source.actualRpe,next.weight,next.weightSource,
+     edited.weight,edited.weightSource,edited.done],[2,active.version+2,1,9,97.5,'automatic',32.625,'manual',false]);
+    console.log('PASS: stale autosave resumed after offline RPE correction and preserved both loads after reload.',language);
+    continue;
+   }
    const move=viewer.getByRole('button',{name:language==='he'?'דחיית התרגיל':'Move later',exact:true}).first();
    await move.click({timeout:5000});
    const review=viewer.locator('.session-flexibility [data-review-exercise]');

@@ -5888,3 +5888,44 @@ for(const variant of ['lost reply','replaced first','interrupted second','manual
   assert.equal(item.results[2].weight,variant==='manual third'?20:100);
  });
 }
+
+for(const variant of ['other exercise','later set','direct fallback','manual next']){
+ test('stale direct save respects offline next-load calculation · '+variant,async t=>{
+  const extra={...training.defaultPrescription('goblet'),occurrenceId:'extra',weight:12,reps:8,sets:2,targetRpe:8};
+  const s=await server(t,8,extra),storage=device(),editor=mount(s,storage);
+  const fallback=variant==='direct fallback';
+  const stale=mount(s,fallback?{...storage,async queueWorkoutSet(){throw Error('quota');}}:storage);
+  const first={...action(0,100),actualRpe:6,autoNextLoad:true,step:0};
+  assert.ok(await editor().refresh());
+  assert.ok(await editor().patch(first));
+  const bench=session=>session.items.find(i=>i.occurrenceId==='slot');
+  assert.equal(bench(editor().feed.active).results[1].weight,105);
+  const manual=variant==='manual next';
+  if(manual)assert.ok(await editor().patch({...action(1,103.125),done:false,actualRpe:null}));
+  assert.ok(await stale().refresh());
+  const before=s.state.writes;
+  s.state.offline=true;
+  await editor().refresh();
+  assert.ok(await editor().patch({...first,actualRpe:9}));
+  s.state.offline=false;
+  assert.equal(stale().queuedSets.length,0);
+  const edit={...action(0,32.625),...(variant==='later set'?{setIndex:2}:{exerciseId:'goblet',occurrenceId:'extra'}),
+   done:false,actualRpe:null};
+  let started=false;
+  const save=()=>stale().patch(edit,fallback?undefined:()=>{started=true;});
+  const result=await save();
+  assert.equal(s.state.writes-before,manual?1:0);
+  assert.equal(!!result,manual);
+  assert.equal(started,manual);
+  assert.equal(stale().queuedSets.length,manual?0:1);
+  assert.ok(await stale().refresh());
+  assert.equal(storage.records.size,0);
+  if(!manual)assert.ok(await save());
+  assert.ok(await editor().refresh());
+  const saved=editor().feed.active;
+  const [corrected,next]=bench(saved).results;
+  assert.deepEqual([corrected.actualRpe,next.weight,next.weightSource],[9,manual?103.125:97.5,manual?'manual':'automatic']);
+  assert.equal(saved.items.find(i=>i.occurrenceId===edit.occurrenceId).results[edit.setIndex].weight,32.625);
+  assert.equal(s.state.writes,before+2);
+ });
+}

@@ -1131,6 +1131,14 @@ export function useTraining() {
           setNotice('הסט כבר נשמר במכשיר בחלון אחר. סנכרנו לפני עריכה.');
           return false;
         }
+        // Even a different set advances the workout revision. Let a pending
+        // next-load calculation use its original revision before a direct save.
+        if(records.some(q=>q.sessionId===session.id&&q.nextLoad?.version===session.version&&
+          matchQueuedSet(q,ownerId,session)==='pending')){
+          replaceQueue(records);
+          setNotice('יש סטים הממתינים לסנכרון. סנכרנו לפני שינוי או סיום האימון.');
+          return false;
+        }
         return true;
       }catch{
         // Mark this attempt failed so the debounce cannot retry indefinitely.
