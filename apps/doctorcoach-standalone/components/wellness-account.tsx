@@ -85,7 +85,8 @@ export function WellnessAccount({bundle,status,trainingOwner,onBlocked,children}
  const changed=denied||((status===401||status===403)&&!!(viewer||trainingOwner||blockStaff))||!!(bundle&&(
   mismatched(bundle)||
   !bundle.viewerId||(viewer&&viewer!==bundle.viewerId)||
-  (trainingOwner!==undefined&&(!bundle.self||bundle.viewerId!==trainingOwner))
+  (trainingOwner!==undefined&&(bundle.self!==true||bundle.viewerId!==trainingOwner||
+    (bundle.ownerId!==undefined&&bundle.ownerId!==trainingOwner)))
  ));
  useEffect(()=>{
   if(changed){

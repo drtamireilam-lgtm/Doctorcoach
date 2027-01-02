@@ -2821,6 +2821,60 @@ try{
    console.log('PASS: mixed workout recovered cardio once and retained manual strength load through a results edit.',language);
   }finally{await tabs.close();f=previous;program.items=items;}
  }
+ // A broken optional readiness read must leave the start dialog intact.
+ // Server-confirmed account changes still require a reload.
+ {
+  const previous=f,items=program.items;
+  const tab=await browser.newPage({viewport:{width:320,height:740},hasTouch:true});
+  tab.on('pageerror',e=>errors.push(e.message));
+  tab.setDefaultTimeout(8000);
+  try{
+   f=await freshFixture();
+   program.items=[prescription];
+   await f.training.savePlan(client.userId,prescription);
+   const scope={viewerId:client.userId,ownerId:client.userId,self:true,today:'2027-01-02'};
+   const report={kind:'readiness',day:scope.today,id:'synthetic-report',version:1,data:{sleep:7.5,energy:6,stress:3,note:''}};
+   const valid={...scope,records:[report]};
+   const before=writes,methods=[];
+   let reply=scope;
+   await tab.route('**/api/activity*',route=>route.fulfill({status:503,json:{error:'synthetic only'}}));
+   await tab.route('**/api/wellness',route=>{
+    methods.push(route.request().method());
+    return route.fulfill({json:reply});
+   });
+   const open=async()=>{
+    await tab.goto(origin+'/?lang='+language+'&dashboard');
+    await tab.locator('.training-dashboard .workspace-heading button.primary').click();
+   };
+   await open();
+   const dialog=tab.getByRole('dialog'),retry=dialog.locator('[data-readiness-retry] button');
+   const start=dialog.locator('button.primary.wide'),pain=dialog.locator('.score-input [role=slider]');
+   assert.equal(await retry.innerText(),language==='en'?'Reload report':'טעינת הדיווח מחדש');
+   assert.equal(await start.isEnabled(),true);
+   await pain.press('End');
+   await expect.poll(()=>pain.getAttribute('aria-valuenow')).toBe('10');
+   reply={...scope,records:[{...report,data:null}]};
+   await retry.click();
+   await expect.poll(()=>methods.length).toBe(2);
+   await retry.waitFor();
+   assert.equal(await dialog.locator('[data-readiness-saved]').count(),0);
+   reply=valid;
+   await retry.click();
+   const saved=dialog.locator('[data-readiness-saved]');
+   assert.equal(await saved.innerText(),language==='en'?'Saved today · 7.5 h sleep · Energy 6/10 · Stress 3/10':'נשמר היום · 7.5 שעות שינה · אנרגיה 6/10 · עומס מורגש 3/10');
+   assert.equal(await pain.getAttribute('aria-valuenow'),'10');
+   for(reply of [{},{...valid,ownerId:'another-synthetic-owner'}]){
+    await open();
+    await dialog.locator('[data-wellness-account-changed]').waitFor();
+    await expect.poll(()=>start.isDisabled()).toBe(true);
+    assert.equal(await saved.count(),0);
+    assert.equal(await retry.count(),0);
+   }
+   assert.deepEqual(methods,Array(5).fill('GET'));
+   assert.equal(writes,before);
+   console.log('PASS: start dialog retained pain during readiness retries and blocked unverified accounts',language);
+  }finally{await tab.close();f=previous;program.items=items;}
+ }
  // Count real sets and cardio activities consistently on both sides of a save.
  for(const mixed of [false,true]){
   const previous=f,items=program.items;
