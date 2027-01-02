@@ -1,5 +1,7 @@
 import test from 'node:test';import assert from 'node:assert/strict';import {randomUUID} from 'node:crypto';
-import {setEstimated1RM,nextSetLoad,previewNextSetLoad,automaticSetDraft,pendingSetLoadStatus,openingSetLoad} from '../lib/set-load.ts';import {platform,client} from './platform-db.mjs';import {defaultPrescription} from '../lib/training.ts';
+import {setEstimated1RM,nextSetLoad,previewNextSetLoad,automaticSetDraft,pendingSetLoadStatus,openingSetLoad} from '../lib/set-load.ts';import {platform,client} from './platform-db.mjs';import {defaultPrescription,nextLoad} from '../lib/training.ts';
+import {sessionOpeningLoad} from '../lib/session-opening-load.ts';
+import {toKg} from '../lib/load-units.ts';
 const item=(rpe=8)=>({...defaultPrescription('goblet'),name:'בדיקה',sets:2,reps:5,weight:100,targetRpe:8,results:[{done:true,amount:5,weight:100,actualRpe:rpe},{done:false,amount:5,weight:100,actualRpe:null}]});
 const session={before:0,after:null};
 
@@ -479,4 +481,88 @@ for(const unit of ['seconds','minutes'])test('a timed '+unit+' report never asks
  assert.equal(nextSetLoad(timed,0,session).text,'אין המלצת משקל לסט לפי זמן. אפשר להזין משקל ידנית.');
  assert.match(nextSetLoad(timed,0,{...session,before:3}).text,/כאב/);
  assert.deepEqual(timed,before);
+});
+
+// These are the two representations already present in saved workouts.
+const direct95=toKg(95,'lb'),step5=toKg(5,'lb'),grid95=19*step5;
+function poundSets(weights,efforts,reps=12){
+ return {...item(),weight:direct95,reps,sets:weights.length,results:weights.map((weight,n)=>({
+  weight,amount:reps,actualRpe:efforts[n],done:efforts[n]!=null
+ }))};
+}
+
+test('pound conversion preserves an unchanged load when no equipment step fits',()=>{
+ for(const pounds of [50,65,75,95,100,135]){
+  const weight=toKg(pounds,'lb');
+  const i=poundSets([weight,weight],[7,null]);
+  assert.equal(nextSetLoad(i,0,session,step5).weight,weight);
+  assert.equal(automaticSetDraft(i,1,session,{...i.results[1],targetRpe:8},true,step5).weight,weight);
+ }
+});
+
+test('pound conversion cannot hide increasing effort after a correction in saved sets',()=>{
+ const i=poundSets([direct95,grid95,grid95,direct95],[6,6.5,6,null]);
+ const corrected={...i.results[2],actualRpe:7};
+ assert.ok(nextSetLoad(i,2,session,0).weight>grid95);
+ const preview=previewNextSetLoad(i,2,session,corrected,0);
+ assert.equal(preview.fatigueLimited,true);
+ assert.equal(preview.weight,grid95);
+ i.results[2]=corrected;
+ assert.equal(nextSetLoad(i,2,session,0).weight,preview.weight);
+ const manual={...i.results[3],weightSource:'manual',weight:toKg(92.5,'lb'),targetRpe:8};
+ assert.deepEqual(automaticSetDraft(i,3,session,manual,true,0),manual);
+ i.results[2].actualRpe=10;
+ assert.ok(nextSetLoad(i,2,session,0).weight<grid95);
+});
+
+for(const reps of [8,12])test('pound conversion reconciles recorded loads in progress at '+reps+' reps',()=>{
+ const i=poundSets([direct95,grid95,grid95],[6,6.5,7],reps);
+ const completed={status:'completed',before:0,after:0,items:[i]};
+ assert.equal(nextLoad(i,completed).weight,direct95);
+ i.results[1].weight+=1e-8;
+ assert.equal(nextLoad(i,completed).weight,null);
+});
+
+test('pound conversion keeps equal loads comparable across workout dates',()=>{
+ const activeItem=poundSets([direct95],[null]);
+ const workout=(day,weight,effort)=>({id:day,status:'completed',before:0,after:0,
+  startedAt:day+'T10:00:00Z',finishedAt:day+'T11:00:00Z',items:[poundSets([weight],[effort])]});
+ const active={...workout('2026-12-10',direct95,null),status:'active',finishedAt:null,after:null,items:[activeItem]};
+ const history=[workout('2026-12-09',grid95,7),workout('2026-12-07',direct95,6)];
+ const result=()=>sessionOpeningLoad(activeItem,active,history);
+ assert.equal(result().reason,'decline');
+ assert.equal(result().weight,grid95);
+ history[0].items[0].results[0].weight+=1e-8;
+ assert.equal(result().reason,'increase');
+ history[0].items[0].results[0].weight=direct95;
+ history[1].items[0].results[0].weight=grid95;
+ history[1].items[0].results[0].actualRpe=7;
+ assert.equal(result().reason,'increase');
+});
+
+test('pound conversion holds through reload and leaves a manual next load after a second correction',async t=>{
+ const f=platform(t);await f.connect();
+ await f.training.savePlan(client.userId,{...defaultPrescription('goblet'),sets:4,reps:12,weight:direct95,targetRpe:8});
+ let s=await f.training.start(client.userId,{requestId:randomUUID(),before:0});
+ async function save(setIndex,actualRpe,step,manual){
+  const row=s.items[0].results[setIndex];
+  await f.training.patch(client.userId,{id:s.id,version:s.version,action:'set',exerciseId:'goblet',
+   setIndex,amount:12,weight:manual??row.weight,weightSource:manual!=null?'manual':row.weightSource,
+   done:actualRpe!==null,actualRpe,autoNextLoad:true,step});
+  s=(await f.training.feed(client.userId)).active;
+  return s.items[0].results;
+ }
+ assert.equal((await save(0,6,step5,direct95))[1].weight,direct95);
+ assert.equal((await save(1,6.5,step5))[2].weight,direct95);
+ assert.ok((await save(2,6,0))[3].weight>direct95);
+ const corrected=await save(2,7,0);
+ assert.equal(corrected[3].weight,direct95);
+ assert.equal(corrected[3].weightSource,'automatic');
+ const chosen=toKg(92.5,'lb');
+ await save(3,null,0,chosen);
+ const final=await save(2,6,0);
+ assert.equal(final[2].actualRpe,6);
+ assert.equal(final[3].weight,chosen);
+ assert.equal(final[3].weightSource,'manual');
+ assert.equal(s.items[0].targetRpe,8);
 });

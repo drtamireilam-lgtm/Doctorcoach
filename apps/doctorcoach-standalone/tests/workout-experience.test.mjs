@@ -133,3 +133,40 @@ test('UTC database times keep the guide and the previous set aligned across devi
   else process.env.TZ=before;
  }
 });
+
+test('unplaced completed sets cannot expose a stale previous weight or manufacture a record',async()=>{
+ const {workoutFinishSummary}=await import('../lib/workout-finish.ts');
+ const weighted=weight=>({...item,results:[{...item.results[0],weight}]});
+ const current={...active,items:[{...item,results:[{done:false}]}]};
+ const finished={...active,status:'completed',finishedAt:'2026-10-30T11:00:00Z',items:[weighted(50)]};
+ const other={...prior,id:'unknown',startedAt:'2026-10-29T12:00:00Z',finishedAt:null,items:[weighted(60)]};
+ for(const patch of [{},{finishedAt:'invalid'},{finishedAt:prior.finishedAt,retrospective:{date:'2026-09-31',performedAt:null}}]){
+  const unknown={...other,...patch};
+  for(const rows of [[prior,unknown],[unknown,prior]]){
+   const summary=workoutFinishSummary(finished,rows);
+   assert.equal(summary.recordCount,0);
+   assert.equal(summary.comparisons[0].orderUnknown,true);
+   assert.equal(summary.comparisons[0].prior,null);
+   assert.equal(summary.volumeKg,400);
+   assert.equal(workoutActionState(current,rows).previous,null);
+   assert.equal(previousSetPerformance(item,0,current,rows),null);
+  }
+ }
+ for(const patch of [{programId:'other'},{planMode:'self'},{status:'cancelled'},{items:[{...item,occurrenceId:'row-2'}]}]){
+  const rows=[prior,{...other,...patch}];
+  assert.equal(previousSetPerformance(item,0,current,rows).weight,40);
+  assert.equal(workoutFinishSummary(finished,rows).comparisons[0].prior.weight,40);
+ }
+});
+
+test('a late entry with a known performance day counts even without a finish timestamp',async()=>{
+ const {workoutFinishSummary}=await import('../lib/workout-finish.ts');
+ const late={...prior,id:'late',retrospective:{date:'2026-10-28',performedAt:null},finishedAt:null,
+  items:[{...item,results:[{...item.results[0],weight:60}]}]};
+ const finished={...active,status:'completed',finishedAt:'2026-10-30T11:00:00Z',
+  items:[{...item,results:[{...item.results[0],weight:50}]}]};
+ assert.equal(previousSetPerformance(item,0,active,[late])?.weight,60);
+ const summary=workoutFinishSummary(finished,[late,prior]);
+ assert.equal(summary.comparisons[0].prior.weight,40);
+ assert.equal(summary.recordCount,0);
+});

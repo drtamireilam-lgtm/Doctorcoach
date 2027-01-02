@@ -5,3 +5,11 @@ export function readExerciseSelection(hash:string,ids:ReadonlySet<string>):strin
  const id=new URLSearchParams(query??'').get('exercise');
  return id&&ids.has(id)?id:null;
 }
+
+/** Only public catalog IDs may cross the sign-in boundary. */
+export function exerciseReturnPath(section:string,selected:string|null,catalog:readonly {id:string}[]):string{
+ if(section==='library'&&selected&&catalog.some(entry=>entry.id===selected)){
+  return '/#library?exercise='+encodeURIComponent(selected);
+ }
+ return '/#'+section;
+}

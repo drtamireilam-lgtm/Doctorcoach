@@ -64,7 +64,18 @@ export type RecognitionConstructor={
 export type RecognitionHost={SpeechRecognition?:RecognitionConstructor;webkitSpeechRecognition?:RecognitionConstructor};
 
 export type LocalRecognitionAvailability='available'|'downloadable'|'downloading'|'unavailable'|'unsupported';
-export const recognitionConstructors=(host:RecognitionHost)=>[...new Set([host.SpeechRecognition,host.webkitSpeechRecognition].filter((v):v is RecognitionConstructor=>typeof v==='function'))];
+export function recognitionConstructors(host:RecognitionHost){
+ const engines=new Set<RecognitionConstructor>();
+ for(const key of ['SpeechRecognition','webkitSpeechRecognition'] as const){
+  // Reading either browser property can itself throw. Keep the editor
+  // usable even when the host blocks both APIs.
+  try{
+   const engine=host[key];
+   if(typeof engine==='function')engines.add(engine);
+  }catch{continue;}
+ }
+ return [...engines];
+}
 // Fail closed. Local recognition is only prepared after explicit local support,
 // installed language and successful processLocally=true readback.
 export type LocalPack={install:()=>Promise<boolean>};
@@ -72,8 +83,8 @@ export async function inspectLocalRecognition(host:RecognitionHost,language:Dict
  let status:LocalRecognitionAvailability='unsupported';
  let pack:LocalPack|undefined;
  for(const Ctor of recognitionConstructors(host)){
-  if(typeof Ctor.available!=='function')continue;
   try{
+   if(typeof Ctor.available!=='function')continue;
    const instance=new Ctor();if(!('processLocally' in instance))continue;
    const availability=await Ctor.available({langs:[language],processLocally:true});
    if(availability==='downloading'){status='downloading';continue;}

@@ -1,6 +1,7 @@
 import {exerciseOccurrenceKey,targetRpeForSet,type SessionExercise,type TrainingSession} from './training.ts';
 import {workoutDayId} from './workout-days.ts';
 import {supportedEffort,validWeight} from './high-rep-load.ts';
+import {workoutOccurrence,workoutTimeline} from './workout-order.ts';
 import {duringPain,israelDay} from './workout-context.ts';
 import {compatible,historicalPain,limits,supported,time} from './session-opening-load.ts';
 
@@ -21,6 +22,15 @@ export function observe(item:SessionExercise):Observed[]|null{
 export function deloadEvidence(id:string,day:string,sets:Observed[]):DeloadEvidence{
  return {id,day,sets:sets.length,minWeight:Math.min(...sets.map(x=>x.weight)),maxWeight:Math.max(...sets.map(x=>x.weight)),reps:sets.reduce((n,x)=>n+x.reps,0),meanRpe:sets.reduce((n,x)=>n+x.rpe,0)/sets.length,hardSets:sets.filter(x=>x.hard).length};
 }
+type TrendWorkout={s:TrainingSession;day:string;ms:number|null};
+/** Check overlaps before discarding sessions outside the selected window.
+ * A late entry can fall inside an overnight session on a different day,
+ * or inside a workout that finished after the entry being reviewed. */
+export function ambiguousTrendDays(recent:TrendWorkout[],eligible:TrendWorkout[],sameDayPlan:TrainingSession[]){
+ const {overlaps}=workoutTimeline();
+ return recent.some(a=>eligible.some(b=>a.s!==b.s&&a.day===b.day)||
+  sameDayPlan.some(s=>overlaps(a.s,s)||overlaps(s,a.s)));
+}
 /** Four consecutive comparable workouts on distinct days over 14–60 days.
  * No proxy for physiological fatigue or medical clearance. No plan mutation.
  * The active session supplies the current prescription; the completed session
@@ -29,15 +39,16 @@ export function trainingDeloadSignal(item:SessionExercise,reference:TrainingSess
  if(!supported(item)||item.swappedFrom||!['self','coached'].includes(reference.planMode??'')||reference.status==='cancelled')return null;
  if(reference.before!==0||(reference.after??0)>0||(duringPain(reference.items)??0)>0||(reference.followup?.pain??0)>0)return null;
  const completed=reference.status==='completed';
- const anchor=completed?time(reference):Number.isFinite(Date.parse(reference.startedAt))?{day:israelDay(reference.startedAt),ms:Date.parse(reference.startedAt)}:null;
- if(!anchor||completed&&historicalPain(reference))return null;
+ const anchor=completed?time(reference):workoutOccurrence(reference,true);
+ if(!anchor||(!completed&&anchor.ms===null)||(completed&&historicalPain(reference)))return null;
  const cutoff=new Date(Date.parse(anchor.day)-60*dayMs).toISOString().slice(0,10);
  const seen=new Set<string>();
- const eligible:{s:TrainingSession;day:string;ms:number|null}[]=[];
+ const eligible:TrendWorkout[]=[];
  if(completed&&history.filter(s=>s.id===reference.id).length>1)return null;
  const source=completed?[reference,...history.filter(s=>s.id!==reference.id)]:history;
- for(const s of source){
-  if(s.status!=='completed'||s.planMode!==reference.planMode||s.programId!==reference.programId||!s.items.some(i=>workoutDayId(i)===workoutDayId(item)))continue;
+ const matching=source.filter(s=>s.status==='completed'&&s.planMode===reference.planMode&&s.programId===reference.programId&&
+  s.items.some(i=>workoutDayId(i)===workoutDayId(item)));
+ for(const s of matching){
   if(seen.has(s.id))return null;seen.add(s.id);
   const at=time(s);if(!at||at.ms!==null&&israelDay(new Date(at.ms).toISOString())!==at.day)return null;
   if(at.day<cutoff||at.day>anchor.day)continue;
@@ -50,8 +61,8 @@ export function trainingDeloadSignal(item:SessionExercise,reference:TrainingSess
  }
  eligible.sort((a,b)=>b.day.localeCompare(a.day)||(b.ms??0)-(a.ms??0));
  const recent=eligible.slice(0,4);
- if(recent.length!==4||completed&&recent[0].s.id!==reference.id||new Set(recent.map(r=>r.day)).size!==4)return null;
- if(recent.some(a=>eligible.some(b=>a!==b&&a.day===b.day)))return null;
+ if(recent.length!==4||completed&&recent[0].s.id!==reference.id)return null;
+ if(ambiguousTrendDays(recent,eligible,matching))return null;
  const spanDays=(Date.parse(recent[0].day)-Date.parse(recent[3].day))/dayMs;
  if(spanDays<14||(Date.parse(anchor.day)-Date.parse(recent[0].day))/dayMs>21)return null;
  const rows:{sets:Observed[];evidence:DeloadEvidence}[]=[];

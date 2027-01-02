@@ -1,11 +1,15 @@
 'use client';
-import {formatDate} from '../lib/training';
+import {useLoadUnit} from './load-unit-picker';
+import {fromKg} from '../lib/load-units';
+import {effortName,effortValue} from '../lib/effort';
+import {formatDate,unitLabels} from '../lib/training';
 import {useLanguage} from './language-provider';
 import type {TrainingController} from '../hooks/use-training';
-import {matchQueuedSet,serverSetForQueue,type QueuedSet} from '../lib/workout-sync';
+import {queuedSetUnits,matchQueuedSet,serverSetForQueue,type QueuedSet} from '../lib/workout-sync';
 import {CloudOff,RefreshCw,Clock3} from 'lucide-react';
 export function WorkoutSyncStatus({controller}:{controller:TrainingController}){
  const {language}=useLanguage();
+ const displayUnit=useLoadUnit();
  const en=language==='en',t=(h:string,e:string)=>en?e:h;
  const entries=(controller.queuedSets??[]).filter(q=>q.ownerId===controller.feed.ownerId),offline=!!controller.offline;
  const paused=controller.workoutAccessPaused;
@@ -24,12 +28,6 @@ export function WorkoutSyncStatus({controller}:{controller:TrainingController}){
  // are checked. Wait for reconciliation before inferring a new conflict.
  const blocked=controller.syncIssue?entries:offline?[]:
   entries.filter(q=>!owner||matchQueuedSet(q,owner,session)==='conflict');
- const values=(fields:QueuedSet['desired'])=><>
-  {fields.done?t('הושלם','Complete'):t('לא הושלם','Incomplete')} · <bdi>{fields.weight==null?'—':fields.weight+' kg'} × {fields.amount??'—'}</bdi>
-  {' · '}{t('יעד','Target')} <bdi>RPE {fields.targetRpe??'—'}</bdi> · {t('בפועל','Actual')} <bdi>RPE {fields.actualRpe??'—'}</bdi>
-  {fields.weightSource&&<> · {fields.weightSource==='manual'?t('משקל ידני','Manual weight'):t('משקל אוטומטי','Automatic weight')}</>}
-  {fields.painDuring!=null&&<> · {t('כאב','Pain')} <bdi>{fields.painDuring}/10</bdi></>}
- </>;
  return <section className="panel dc-workout-sync" data-no-translate aria-label={t('סנכרון אימון','Workout sync')}>
   {paused?<div data-access-paused role="status">
    <strong>{t('הגישה לאימון הזה השתנתה. העריכה מושהית.','Your access to this workout changed. Editing is paused.')}</strong>
@@ -52,6 +50,21 @@ export function WorkoutSyncStatus({controller}:{controller:TrainingController}){
      ?controller.feed.history?.find(s=>s.id===q.sessionId&&s.status==='completed'):undefined;
     const source=completed??session;
     const server=owner?serverSetForQueue(q,owner,source):null;
+    const units=queuedSetUnits(q),scale=units?.effortScale;
+    const countUnit=units?(en?units.unit:unitLabels[units.unit]):null;
+    const weight=(kg:number|null)=>kg===null?'—':Number(fromKg(kg,displayUnit).toFixed(4))+' '+displayUnit;
+    // Do not hide a small correction behind two identical rounded labels.
+    const exact=server&&server.fields.weight!==q.desired.weight&&weight(server.fields.weight)===weight(q.desired.weight);
+    const values=(fields:QueuedSet['desired'])=><>
+     {fields.done?t('הושלם','Complete'):t('לא הושלם','Incomplete')} · <bdi dir="ltr">
+      {exact?fields.weight+' kg':weight(fields.weight)}
+      {units?.perSide&&' '+t('לכל צד','per side')} × {fields.amount??'—'} {countUnit}
+     </bdi>
+     {' · '}{t('יעד','Target')} <bdi dir="ltr">{effortName(scale)} {effortValue(fields.targetRpe,scale)??'—'}</bdi>
+     {' · '}{t('בפועל','Actual')} <bdi dir="ltr">{effortName(scale)} {effortValue(fields.actualRpe,scale)??'—'}</bdi>
+     {fields.weightSource&&<> · {fields.weightSource==='manual'?t('משקל ידני','Manual weight'):t('משקל אוטומטי','Automatic weight')}</>}
+     {fields.painDuring!=null&&<> · {t('כאב','Pain')} <bdi>{fields.painDuring}/10</bdi></>}
+    </>;
     return <div className="dc-workout-sync-entry" key={q.key}>
      <div>
       {server&&completed&&<small>{t('אימון שהסתיים','Completed workout')} · <bdi>{formatDate(completed.startedAt,language)}</bdi></small>}

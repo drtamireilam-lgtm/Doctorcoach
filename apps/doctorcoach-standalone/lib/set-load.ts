@@ -1,10 +1,10 @@
 import {openingHistory} from './session-opening-load.ts';
 import {hasTotalLoad,toKg} from './load-units.ts';
-import {exerciseOccurrenceKey,sameWorkoutSlot,sameEffortAndRest,targetRpeForSet,nextLoad} from './training.ts';
+import {trendSourceForCorrection,exerciseOccurrenceKey,sameWorkoutSlot,sameEffortAndRest,targetRpeForSet,nextLoad} from './training.ts';
 import type {SessionExercise,SetResult,TrainingSession} from './training.ts';
 import {duringPain} from './workout-context.ts';
-import {highReps,validWeight,supportedEffort,highRepRelative,highRepDecline} from './high-rep-load.ts';
-import {recoveredSetFields,setDraftFields} from './workout-drafts.ts';
+import {highReps,validWeight,supportedEffort,highRepRelative,highRepDecline,samePerformedLoad} from './high-rep-load.ts';
+import {draftRecovery,recoveredSetFields,sameDraftFields,setDraftFields,type CachedSetDraft,type SetDraftContext} from './workout-drafts.ts';
 import {workoutSection} from './workout-sections.ts';
 export const loadSteps=[0.25,0.5,1,1.25,2.5,5];
 // A local hold is separate from the recorded scores and never changes the session.
@@ -14,10 +14,15 @@ type LoadContext=Pick<TrainingSession,'before'|'after'>&Partial<Pick<TrainingSes
 export function hasReportedPain(session:LoadContext,item:SessionExercise){
  return !!session.hasDraftPain||(session.before??0)>0||(session.after??0)>0||(duringPain(session.items??[item])??0)>0;
 }
+// A draft replaces a row for calculation only. Either version's positive
+// pain score must hold suggestions until the clearance has been saved.
+function previewSession(session:LoadContext,item:SessionExercise,index:number,preview:SessionExercise){
+ const items=(session.items??[item]).map(i=>exerciseOccurrenceKey(i)===exerciseOccurrenceKey(item)?preview:i);
+ return {...session,items,hasDraftPain:session.hasDraftPain||(item.results[index]?.painDuring??0)>0};
+}
 function withPendingDraft(item:SessionExercise,index:number,session:LoadContext,draft:SetResult&{targetRpe:number|null}){
  const adjusted={...item,targetRpes:Array.from({length:item.results.length},(_,n)=>n===index?draft.targetRpe:targetRpeForSet(item,n)),results:item.results.map((r,n)=>n===index?draft:r)};
- const items=(session.items??[item]).map(i=>exerciseOccurrenceKey(i)===exerciseOccurrenceKey(item)?adjusted:i);
- return {adjusted,session:{...session,items}};
+ return {adjusted,session:previewSession(session,item,index,adjusted)};
 }
 /** Recalculate the unperformed set from its saved predecessor, never from its own target as actual effort. */
 export function automaticSetDraft(item:SessionExercise,index:number,session:LoadContext,draft:SetResult&{targetRpe:number|null},enabled=true,step=2.5){
@@ -64,8 +69,7 @@ export function previewNextSetLoad(item:SessionExercise,index:number,session:Loa
  const preview:SessionExercise={...item,results:item.results.map((result,n)=>n===index?{...draft,done:true}:result)};
  // Match the existing first-target behavior of independent sessions.
  if(!item.targetRpes&&item.targetRpe==null&&draft.targetRpe!=null)preview.targetRpe=draft.targetRpe;
- const items=(session.items??[item]).map(existing=>exerciseOccurrenceKey(existing)===exerciseOccurrenceKey(item)?preview:existing);
- const result=nextSetLoad(preview,index,{...session,items},step);
+ const result=nextSetLoad(preview,index,previewSession(session,item,index,preview),step);
  // This preview knows only its own draft. The next prescription and the
  // three-set trend still come from saved rows. Preserve any existing hold.
  const trendPending=session.hasPendingSource||index>=2&&session.hasEarlierDraft;
@@ -73,6 +77,29 @@ export function previewNextSetLoad(item:SessionExercise,index:number,session:Loa
  const text=session.hasNextDraft?'שמרו או בטלו את השינויים בסט הבא כדי לעדכן את האומדן.':'שמרו או בטלו את השינויים בסט קודם כדי לעדכן את האומדן.';
  return {weight:null,calculatedWeight:null,relativePercent:null,estimate:result.estimate,text};
 }
+// The writer and the single-revision receipt check must agree on both
+// the destination and the weight. Use the original row for manual choices.
+export function automaticLoadAfterEdit(session:TrainingSession,prior:SessionExercise,items:SessionExercise[],item:SessionExercise,edited:number,payload:Record<string,unknown>){
+ if(payload.autoNextLoad!==true||payload.done!==true)return null;
+ const trend=payload.trendSource;
+ const source=trend===undefined?edited:trendSourceForCorrection(prior,edited);
+ if(source===undefined||(trend!==undefined&&trend!==source))return null;
+ const next=prior.results[source+1];
+ if(!next||next.done||next.weightSource==='manual'||next.actualRpe!=null||(next.painDuring??0)!==0)return null;
+ // An earlier correction may only cancel an increase when it creates
+ // a new declining trend. The hold is independent of equipment rounding.
+ const step=source!==edited?0:typeof payload.step==='number'?payload.step:2.5;
+ const suggestion=nextSetLoad(item,source,{...session,items},step);
+ const weight=suggestion.weight;
+ if(weight===null||weight<=0||weight>1000)return null;
+ if(source!==edited){
+  if(!suggestion.fatigueLimited)return null;
+  const previous=nextSetLoad(prior,source,session,step);
+  if(previous.weight===null||previous.fatigueLimited)return null;
+ }
+ return {index:source+1,weight};
+}
+
 export function nextSetLoad(item:SessionExercise,index:number,session:LoadContext,step=2.5):{weight:number|null;calculatedWeight:number|null;rawWeightKg?:number;relativePercent:number|null;text:string;estimate:number|null;unsupportedInput?:boolean;fatigueLimited?:boolean;method?:'e1rm'|'high-rep-effort'}{
  const target=targetRpeForSet(item,index+1);
  const source=item.results[index],next=item.results[index+1];const estimate=source&&item.exerciseId!=='assisted-pull-up'&&hasTotalLoad(item)&&workoutSection(item)==='main'?setEstimated1RM(source,item.unit):null;
@@ -133,7 +160,7 @@ export function nextSetLoad(item:SessionExercise,index:number,session:LoadContex
  // can move a pound increment off-grid or reverse a held decimal load.
  const rounded=bounded>weight?Math.floor((bounded+1e-8)/step)*step:bounded<weight?Math.ceil((bounded-1e-8)/step)*step:weight;
  const directional=bounded>weight?Math.max(weight,rounded):Math.min(weight,rounded);
- const result=Math.max(lower,Math.min(upper,directional));
+ const result=samePerformedLoad(directional,weight)?weight:Math.max(lower,Math.min(upper,directional));
  if(result<=0||result>1000)return {weight:null,calculatedWeight,relativePercent,estimate,text,method};
  return {weight:result,calculatedWeight,rawWeightKg:raw,relativePercent,estimate,text,fatigueLimited,method};
 }
@@ -162,15 +189,51 @@ export function reconcileManualLoad<T extends SetResult>(saved:SetResult,draft:T
  return draft;
 }
 
+type EffortRow=SetResult&{targetRpe:number|null};
+// A device read may fail while a form remains open. Never silently attach
+// a local effort to another performance or autosave over the newer report.
+export function effortReportConflict(old:EffortRow,fresh:EffortRow,draft:EffortRow,reviewActual=false){
+ if(reviewActual||draft.actualRpe==null||draft.actualRpe===old.actualRpe)return false;
+ return (fresh.weight!==old.weight&&fresh.weight!==draft.weight)||
+  (fresh.amount!==old.amount&&fresh.amount!==draft.amount);
+}
+
 /** Merge server acknowledgement without losing locally edited fields. */
-export function mergeSetDraft(old:SetResult&{targetRpe:number|null},fresh:SetResult&{targetRpe:number|null},draft:SetResult&{targetRpe:number|null},reviewActual=false){
+export function mergeSetDraft(old:EffortRow,fresh:EffortRow,draft:EffortRow,reviewActual=false,
+ recovery?:{record:CachedSetDraft;context:SetDraftContext;incompleteEffort?:CachedSetDraft['incompleteEffort']},reportConflict=effortReportConflict(old,fresh,draft,reviewActual)){
+ // A server refresh may agree with only part of an outstanding edit.
+ // Comparing the form to that intermediate row would lose the matching
+ // fields on the next refresh. Reuse reload's per-field edit history only
+ // while this exact draft was still unresolved on the previous row.
+ // A paused effort must stay unconfirmed, but it does not cancel separate
+ // edits to pain, reps or load. Only reuse a draft in the same review state.
+ if(recovery){
+  const {record,context}=recovery;
+  const previous=draftRecovery(record,context,old);
+  // Incomplete entries store server values in place of partial digits.
+  // Only reuse them while the form still requires the same re-entry.
+  if((previous==='restore'||previous==='conflict')&&record.incompleteEffort===recovery.incompleteEffort&&
+     reviewActual===(record.reviewActual??false)&&
+     sameDraftFields(draft,recoveredSetFields(record,old))){
+   const fields=recoveredSetFields(record,fresh);
+   return {...fresh,...fields,weightSource:fields.weightSource};
+  }
+ }
  // A matching rep count can retire the cached draft before the open form
  // sees the report. Reconcile here too, before autosave can be armed.
- if(reviewActual||(!old.done&&(fresh.done||fresh.actualRpe!=null))){
-  const record={base:{...setDraftFields(old),done:old.done},fields:setDraftFields(draft),reviewActual};
+ if(reviewActual||reportConflict||(!old.done&&(fresh.done||fresh.actualRpe!=null))){
+  const record={base:{...setDraftFields(old),done:old.done},fields:setDraftFields(draft),reviewActual,
+   ...(reportConflict&&!reviewActual&&draft.actualRpe!=null?{actualEdited:true}:{})};
   return {...recoveredSetFields(record,fresh),done:fresh.done};
  }
  draft=reconcileManualLoad(fresh,draft);
  const editedWeight=draft.weight!==old.weight||draft.weightSource!==old.weightSource;
- return {...fresh,amount:draft.amount!==old.amount?draft.amount:fresh.amount,weight:editedWeight?draft.weight:fresh.weight,weightSource:editedWeight?draft.weightSource:fresh.weightSource,actualRpe:draft.actualRpe!==old.actualRpe?draft.actualRpe:fresh.actualRpe,painDuring:draft.painDuring!==old.painDuring?draft.painDuring:fresh.painDuring,targetRpe:draft.targetRpe!==old.targetRpe?draft.targetRpe:fresh.targetRpe};
+ // Recovery stores absent scores as null. Only a change in value should
+ // override a newer report, including an explicit zero or a deliberate clear.
+ const painEdited=(draft.painDuring??null)!==(old.painDuring??null);
+ const effortEdited=(draft.actualRpe??null)!==(old.actualRpe??null);
+ return {...fresh,amount:draft.amount!==old.amount?draft.amount:fresh.amount,
+  weight:editedWeight?draft.weight:fresh.weight,weightSource:editedWeight?draft.weightSource:fresh.weightSource,
+  actualRpe:effortEdited?draft.actualRpe:fresh.actualRpe,painDuring:painEdited?draft.painDuring:fresh.painDuring,
+  targetRpe:draft.targetRpe!==old.targetRpe?draft.targetRpe:fresh.targetRpe};
 }

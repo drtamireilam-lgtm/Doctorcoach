@@ -1,6 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {parseSetDictation} from '../lib/set-dictation.ts';
+import {joinDictation,readRecognitionEvent,recognitionConstructors,inspectLocalRecognition} from '../lib/consultation-dictation.ts';
+import {createSetRecognitionReader,prepareWorkoutBrowserRecognition} from '../lib/training-voice-recognition.ts';
 import {automaticSetDraft,previewNextSetLoad} from '../lib/set-load.ts';
 const opts={unit:'reps',displayUnit:'kg'};
 test('Hebrew and English report actual weight, reps, effort',()=>{
@@ -578,6 +580,34 @@ test('one timed set can use explicit minutes and seconds or spoken half minutes'
   {ok:true,values:{weight:12.5,amount:90,actualRpe:8}});
 });
 
+test('spoken minute holds keep the complete load, duration and actual effort',()=>{
+ for(const [text,amount] of [
+  ['עשיתי 12.5 קילו לדקה ב-RPE 7',60],['12.5 קילו ודקה אחת RIR 3',60],
+  ['12.5 קילו ל־חצי דקה RPE 7',30],['12.5 קילו לדקה וחצי במאמץ 7 מתוך 10',90],
+  ['12.5 קילו לדקה ו-30 שניות RPE 7',90],['12.5 קילו ודקה וחמש שניות RPE 7',65],
+  ['I did 12.5 kg for a minute at RPE 7',60],['12 kg and a half for a minute at RIR 3',60],
+  ['12 קילו וחצי לדקה ב־RPE 7',60],
+ ]){
+  const values={weight:12.5,amount,actualRpe:7};
+  assert.deepEqual(parseSetDictation(text,{...opts,unit:'seconds'}),{ok:true,values},text);
+  const minutes=parseSetDictation(text,{...opts,unit:'minutes'});
+  if(amount===60)assert.deepEqual(minutes,{ok:true,values:{...values,amount:1}},text);
+  else assert.equal(minutes.ok,false,text);
+  assert.equal(parseSetDictation(text,opts).ok,false,text);
+ }
+});
+
+test('a half between a mass and a time unit cannot silently change both fields',()=>{
+ for(const text of [
+  '0 קילו וחצי דקה ו-30 שניות RPE 7','0 קילו וחצי דקה אחת RPE 7',
+  '0 kg and a half minute 1 RPE 7','0 kg and a half a minute and 30 seconds RPE 7',
+  '0 kg and a half min 1 RPE 7','0 קילו וחצי שנייה אחת RPE 7',
+  '0 קילו לדקה 30 RPE 7','0 קילו לדקה 7 RPE','0 kg for a minute 7 RPE',
+  '0 קילו לדקה וחצי ועוד 30 שניות RPE 7','0 קילו לדקה יעד RPE 7',
+  '0 kg for a minute and 60 seconds RPE 7','0 kg for a minute RPE 7 and pain 3',
+ ])for(const unit of ['seconds','minutes'])assert.equal(parseSetDictation(text,{...opts,unit}).ok,false,text);
+});
+
 test('time phrases cannot swallow extra reports, corrections, fractions or invalid seconds',()=>{
  const seconds={...opts,unit:'seconds'};
  for(const phrase of ['1 minute 60 seconds','1 minute 99 seconds','60 minutes 1 second','1 minute 30.5 seconds',
@@ -666,5 +696,1296 @@ test('correcting a first-person reserve changes the suggestion without replacing
   assert.equal(next.weight,expected);
   assert.deepEqual(automaticSetDraft(item,1,session,manual,true,0),manual);
   assert.equal(item.targetRpe,8);
+ }
+});
+
+test('a personal effort rating on a ten-point scale matches a labelled RPE report',()=>{
+ const expected=parseSetDictation('100 kg 8 reps RPE 6.5',opts);
+ assert.equal(expected.ok,true);
+ for(const text of [
+  'I did 100 kg for 8 reps and my effort was six and a half out of ten',
+  '8 reps with 100 kg, my actual effort was 6.5/10',
+  'עשיתי מאה קילו לשמונה חזרות והמאמץ שלי היה שש וחצי מתוך עשר',
+  '8 חזרות עם 100 קילו, רמת המאמץ שלי הייתה 6,5 מתוך 10',
+  '100 קילו 8 חזרות ורמת המאמץ בפועל היתה 6½/10',
+  '100 קילו 8 חזרות וה־RPE שלי היה שש וחצי',
+ ])assert.deepEqual(parseSetDictation(text,opts),expected,text);
+});
+
+test('a personal effort rating needs a final scale and cannot hide another score',()=>{
+ for(const [first,last] of [
+  ['100 kg 8 reps my effort was six','out of ten'],
+  ['100 קילו 8 חזרות המאמץ שלי היה שש','מתוך עשר'],
+ ]){
+  const seen=new Set(),chunk=(transcript,isFinal)=>({0:{transcript},isFinal});
+  const initial=readRecognitionEvent({resultIndex:0,results:[chunk(first,true),chunk(last,false)]},seen);
+  assert.equal(parseSetDictation(initial.finalText,opts).ok,false);
+  const final=readRecognitionEvent({resultIndex:1,results:[chunk(first,true),chunk(last,true)]},seen);
+  const text=joinDictation(initial.finalText,final.finalText,' ');
+  assert.deepEqual(parseSetDictation(text,opts),{ok:true,values:{weight:100,amount:8,actualRpe:6}});
+ }
+ for(const text of [
+  '100 kg 8 reps my effort was 6/8','100 kg 8 reps my target effort was 8/10',
+  '100 kg 8 reps my effort was 6/10 and pain 3','100 kg 8 reps my effort was 6/10 RIR 2',
+  '100 קילו 8 חזרות רמת המאמץ שלי הייתה שש','100 קילו 8 חזרות והמאמץ שלי היה 6 מתוך 8',
+  '100 קילו 8 חזרות יעד 8 והמאמץ שלי היה 6 מתוך 10','100 קילו 8 חזרות והכאב שלי היה 6 מתוך 10',
+  '100 קילו 8 חזרות וה־RIR שלי היה 2 מתוך 10','100 קילו 8 חזרות והמאמץ שלי היה 6/10 ולא 7',
+ ])assert.equal(parseSetDictation(text,opts).ok,false,text);
+});
+
+test('a spoken actual-effort statement keeps the load, count and rating together',()=>{
+ for(const [text,actualRpe] of [
+  ['עשיתי מאה קילו לשמונה חזרות, יצא לי RPE שש',6],
+  ['100 קילו 8 חזרות, ה־RPE שלי היה שש וחצי',6.5],
+  ['עשיתי מאה קילו לשמונה חזרות ויצא לי אר פי אי של שש וחצי',6.5],
+  ['100 קילו 8 חזרות, יצא לי RPE של 6 מתוך 10',6],
+  ['100 קילו 8 חזרות ו־יצא לי RIR של אחת וחצי',8.5],
+  ['100 קילו 8 חזרות ויצא לי RPE 7',7],
+  ['I did 100 kg for 8 reps and I got an RPE of seven and a half',7.5],
+  ['8 reps with 100 kg. I got RIR 2',8],
+  ['100 קילו 8 חזרות אר פי אי בפועל היה שבע',7],
+  ['100 קילו 8 חזרות RPE יצא לי 7.5',7.5],
+  ['100 kg 8 reps, my actual RPE was eight out of ten',8],
+  ['8 reps with 100 kg. My RIR was one and a half',8.5],
+  ['100 kg 8 reps RPE was 9',9],
+  ['I did 100 kg for 8 reps, my RPE is six',6],
+  ['100kg×8, my actual RPE is seven and a half',7.5],
+  ['8 reps with 100 kg. My RIR is one and a half',8.5],
+  ['100 kg 8 reps my effort is 6 out of ten',6],
+  ['100 קילו 8 חזרות, ה־RPE שלי שש',6],
+  ['מאה קילו כפול שמונה וה-RPE שלי הוא שש וחצי',6.5],
+  ['8 חזרות עם 100 קילו, ה-RIR שלי הוא אחד',9],
+  ['100 קילו 8 חזרות רמת המאמץ שלי היא שש מתוך עשר',6],
+ ])assert.deepEqual(parseSetDictation(text,opts),{ok:true,values:{weight:100,amount:8,actualRpe}},text);
+});
+
+test('spoken actual-effort statements cannot absorb goals, pain, extra values or unlabelled scores',()=>{
+ for(const text of [
+  '100 קילו 8 חזרות ויצא לי כאב של 3','100 קילו 8 חזרות ויצא לי יעד RPE של 8',
+  '100 קילו 8 חזרות ויצא לי RPE של 6 או 7','100 קילו 8 חזרות ויצא לי RIR של 2 מתוך 10',
+  '100 kg 8 reps my target RPE is 8','100 kg 8 reps my effort is 6',
+  '100 kg 8 reps my RIR is 2/10','100 kg 8 reps my RPE is six and pain is 2',
+  '100 kg 8 reps my RPE is 6, actual RPE 7','100 kg 8 reps my RPE is 7 and',
+  '100 קילו 8 חזרות יעד ה-RPE שלי הוא 8','100 קילו 8 חזרות המאמץ שלי שש',
+  '100 קילו 8 חזרות ה-RIR שלי 2 מתוך 10','100 קילו 8 חזרות ה-RPE שלי 6 וכאב 2',
+  '100 קילו 8 חזרות ה-RPE שלי 6 או 7','100 קילו 8 חזרות הכאב שלי הוא 6',
+  '100 kg 8 reps I got an RPE of 6 RIR 2','100 kg 8 reps I got a target RPE of 6',
+  '100 kg 8 reps I got an RPE of 6 and pain 3','100 kg 8 reps I got 6',
+  '100 kg 8 reps I got an RIR of . 5','100 קילו 8 חזרות ויצא לי 6',
+  '100 kg 8 reps my target RPE was 8','100 קילו 8 חזרות יעד RPE היה 8',
+  '100 קילו 8 חזרות יצא לי 6','100 kg 8 reps my pain was 6',
+  '100 kg 8 reps my RIR was 2/10','100 kg 8 reps my RPE was 7 not 8',
+  '100 קילו 8 חזרות ה-RPE שלי היה 8 וכאב 2','100 kg 8 reps my RPE was 7 RIR 2',
+  '100 kg 8 reps my RPE was 7/8','100 קילו 8 חזרות RPE היה 6 7',
+  '100 kg 8 reps my RPE was -6','100 kg 8 reps my RIR was . 5',
+  '100 קילו 8 חזרות יצא לי RPE 6 יעד 8','100 kg my RPE was 7',
+ ])assert.equal(parseSetDictation(text,opts).ok,false,text);
+});
+
+test('correcting spoken actual RPE leaves the target and manual next weight intact',()=>{
+ const session={before:0,after:null};
+ const item={exerciseId:'bench',unit:'reps',targetRpe:8,results:Array.from({length:2},()=>({done:false,amount:8,weight:100,actualRpe:null}))};
+ const manual={...item.results[1],targetRpe:8,weightSource:'manual',weight:101.25};
+ let next={...item.results[1],targetRpe:8};
+ for(const [text,expected] of [['100 קילו 8 חזרות יצא לי RPE 6',105],['100 kg 8 reps my RPE was nine',97.5],
+  ['100 קילו 8 חזרות ויצא לי RPE של 6',105],['100 kg 8 reps and I got an RIR of one',97.5],
+  ['100 קילו 8 חזרות המאמץ שלי היה 6 מתוך 10',105],['100 kg 8 reps my effort was 9/10',97.5],
+  ['100 קילו 8 חזרות ה-RPE שלי 6',105],['100 kg 8 reps my RPE is 9',97.5],
+  ['100 קילו 8 חזרות ורמת המאמץ שלי הייתה שמונה מתוך עשר',100]]){
+  const report=parseSetDictation(text,opts);
+  assert.equal(report.ok,true,text);
+  item.results[0]={done:true,...report.values};
+  next=automaticSetDraft(item,1,session,next,true,0);
+  assert.equal(next.weight,expected);
+  assert.deepEqual(automaticSetDraft(item,1,session,manual,true,0),manual);
+  assert.equal(item.targetRpe,8);
+ }
+});
+
+test('first-person reserves can refer back to the completed repetitions',()=>{
+ for(const [text,actualRpe] of [
+  ['עשיתי מאה קילו לשמונה חזרות ונשארו לי עוד שתי חזרות ברזרבה',8],
+  ['8 חזרות ב־100 קילו, נשארה לי עוד חזרה ברזרבה',9],
+  ['100 קילו 8 חזרות נשארו לי שתיים ברזרבה',8],
+  ['100 קילו 8 חזרות נשארו לי עוד שתיים וחצי ברזרבה',7.5],
+  ['100 קילו 8 חזרות נשארה לי עוד חצי ברזרבה',9.5],
+  ['100 קילו 8 חזרות נשארו לי 0 ברזרבה',10],
+  ['I did 100 kg for eight reps and I had two more reps in reserve',8],
+  ['8 reps with 100 kg, I had one more rep left in reserve',9],
+  ['100 kg 8 reps. I had two in reserve',8],
+  ['100 kg 8 reps. I had two more in reserve',8],
+  ['100 kg 8 reps. I had half in reserve',9.5],
+  ['100 kg 8 reps I had two and a half left in reserve',7.5],
+  ['100 kg 8 reps I had 0 in reserve',10],
+ ])assert.deepEqual(parseSetDictation(text,opts),{ok:true,values:{weight:100,amount:8,actualRpe}},text);
+});
+
+test('only final speech chunks complete a first-person reserve after a pause',()=>{
+ for(const [first,interim,final] of [
+  ['100 קילו 8 חזרות ונשארו לי עוד','שלוש ברזרבה','שתיים ברזרבה'],
+  ['100 kg 8 reps and I had','three more in reserve','two more in reserve'],
+ ]){
+  const seen=new Set(),chunk=(transcript,isFinal)=>({0:{transcript},isFinal});
+  const initial=readRecognitionEvent({resultIndex:0,results:[chunk(first,true),chunk(interim,false)]},seen);
+  assert.equal(parseSetDictation(initial.finalText,opts).ok,false);
+  const last=readRecognitionEvent({resultIndex:0,results:[chunk(first,true),chunk(final,true)]},seen);
+  const text=joinDictation(initial.finalText,last.finalText,' ');
+  assert.deepEqual(parseSetDictation(text,opts),{ok:true,values:{weight:100,amount:8,actualRpe:8}});
+ }
+});
+
+test('short reserves need a first-person report and cannot hide goals, pain or a second count',()=>{
+ for(const text of [
+  '100 kg 8 reps 2 in reserve','100 קילו 8 חזרות 2 ברזרבה',
+  '100 kg 8 reps I had half','100 קילו 8 חזרות נשארה לי עוד חצי',
+  '100 kg 8 reps I had two more in reserve and pain 3','100 קילו 8 חזרות נשארה לי עוד חצי ברזרבה RPE 7',
+  '100 kg I had two in reserve','100 קילו נשארו לי עוד שתי חזרות ברזרבה',
+  '100 kg 8 reps I had two more reps','100 קילו 8 חזרות נשארו לי עוד שתי חזרות',
+  '100 kg 8 reps I had two more reps left','100 קילו 8 חזרות נשארו לי עוד שתיים',
+  '100 kg 8 reps I had 2 more reps in reserve RPE 6','100 קילו 8 חזרות נשארו לי עוד 2 ברזרבה כאב 3',
+  '100 kg 8 reps I had a target of 2 in reserve','100 קילו 8 חזרות נשארו לי עוד יעד 2 ברזרבה',
+  '100 kg 8 reps I had . 5 left in reserve','100 קילו 8 חזרות נשארו לי עוד -2 ברזרבה',
+  '100 kg 8 reps I had 2 in reserve not 3','100 קילו 8 חזרות נשארו לי 2 ברזרבה ולא 3',
+  '100 kg 8 reps I had 2 in reserve 110 kg','100 קילו 8 חזרות נשארו לי עוד 2 חזרות ברזרבה 9 חזרות',
+  '100 kg 8 reps I had 10 in reserve','100 קילו 8 חזרות נשארו לי 2.2 ברזרבה',
+ ])assert.equal(parseSetDictation(text,opts).ok,false,text);
+ assert.equal(parseSetDictation('0 kg 30 seconds I had two in reserve',{...opts,unit:'seconds'}).ok,false);
+});
+
+test('correcting a short reserve updates only the automatic weight',()=>{
+ const session={before:0,after:null};
+ const item={exerciseId:'bench',unit:'reps',targetRpe:8,results:Array.from({length:2},()=>({done:false,amount:8,weight:100,actualRpe:null}))};
+ const manual={...item.results[1],targetRpe:8,weightSource:'manual',weight:101.125};
+ let next={...item.results[1],targetRpe:8};
+ for(const [text,expected] of [['100 קילו 8 חזרות ונשארו לי עוד ארבע ברזרבה',105],
+    ['100 kg 8 reps and I had one more rep in reserve',97.5],['100 kg 8 reps I had two in reserve',100],
+    ['100 קילו כפול שמונה יצא לי RPE שש',105],['100kgx8, I had one in reserve',97.5]]){
+  const report=parseSetDictation(text,opts);
+  assert.equal(report.ok,true,text);
+  item.results[0]={done:true,...report.values};
+  next=automaticSetDraft(item,1,session,next,true,0);
+  assert.equal(next.weight,expected);
+  assert.deepEqual(automaticSetDraft(item,1,session,manual,true,0),manual);
+  assert.equal(item.targetRpe,8);
+ }
+});
+
+test('spoken set products keep a personal rating or reserve after the completed count',()=>{
+ for(const [text,actualRpe] of [
+  ['עשיתי מאה קילו כפול שמונה יצא לי RPE שש',6],
+  ['100 קילו כפול שמונה חזרות, וה־RPE שלי היה שש וחצי',6.5],
+  ['100 קילו כפול שמונה ונשארו לי שתי חזרות ברזרבה',8],
+  ['100kg×8, my actual RPE was six',6],
+  ['100 kilos times eight reps and I got an RPE of seven and a half',7.5],
+  ['100 kg × 8 reps, I had two reps in reserve',8],
+  ['100kgx8. I had half in reserve',9.5],
+ ])assert.deepEqual(parseSetDictation(text,opts),{ok:true,values:{weight:100,amount:8,actualRpe}},text);
+});
+
+test('spoken set products reject competing or incomplete personal reports',()=>{
+ for(const text of [
+  '3x8, my RPE was six','100kgx3x8, my RPE was six','100kgx8.5, my RPE was six',
+  '100kgx8, my target RPE was six','100kgx8, I had two','100kgx8, I had two in reserve RPE 6',
+  '100 קילו כפול שמונה יצא לי שש','100 קילו כפול שמונה יצא לי כאב שש',
+  '100 קילו כפול שמונה נשארו לי שתי חזרות ברזרבה ועוד שלוש',
+ ])assert.equal(parseSetDictation(text,opts).ok,false,text);
+ assert.equal(parseSetDictation('100kgx8, my RPE was six',{...opts,unit:'seconds'}).ok,false);
+});
+
+test('a trailing correction or unfinished connector cannot finalize the earlier effort',()=>{
+ for(const phrase of [
+  '100 kg 8 reps RPE 8, actual:', '100 kg 8 reps RIR 2. I did',
+  '100 kg 8 reps RPE 7 and.', '100 kg 8 reps RPE 7 and I completed',
+  '100 קילו 8 חזרות RPE 8, בפועל:', '100 קילו 8 חזרות RIR 2. עשיתי',
+  '100 קילו 8 חזרות RPE 7 עם', '100 קילו 8 חזרות RPE 7 של',
+  'RPE 8, 8 reps with 100 kg and', 'RPE 8, 100 קילו 8 חזרות, ביצעתי',
+ ])assert.deepEqual(parseSetDictation(phrase,opts),{ok:false,reason:'unfinished'},phrase);
+});
+
+test('a paused half step waits for final speech and accepts a keyboard correction',()=>{
+ const seen=new Set(),chunk=(transcript,isFinal)=>({0:{transcript},isFinal});
+ const first=chunk('I did 100 kg for 8 reps at RPE seven and',true);
+ const initial=readRecognitionEvent({resultIndex:0,results:[first,chunk('eight',false)]},seen);
+ assert.equal(parseSetDictation(initial.finalText,opts).ok,false);
+ const last=readRecognitionEvent({resultIndex:1,results:[first,chunk('a half',true)]},seen);
+ for(const text of [joinDictation(initial.finalText,last.finalText,' '),'100 קילו 8 חזרות RPE בפועל 7.5!','100 kg 8 reps, actual RPE 7.5.']){
+  assert.deepEqual(parseSetDictation(text,opts),{ok:true,values:{weight:100,amount:8,actualRpe:7.5}},text);
+ }
+});
+
+test('correcting an unfinished actual rating updates the estimate without replacing a manual weight',()=>{
+ const item={exerciseId:'bench',unit:'reps',targetRpe:8,results:Array.from({length:2},()=>({done:false,amount:8,weight:100,actualRpe:null}))};
+ const session={before:0,after:null};
+ const manual={...item.results[1],targetRpe:8,weightSource:'manual',weight:101.25};
+ for(const text of ['100 kg 8 reps RPE 8, actual','100 קילו 8 חזרות RPE 8, בפועל']){
+  assert.equal(parseSetDictation(text,opts).ok,false);
+  assert.equal(parseSetDictation(text+' 6',opts).ok,false);
+ }
+ for(const text of ['100 kg 8 reps actual RPE 6','100 קילו 8 חזרות RPE בפועל 6']){
+  const report=parseSetDictation(text,opts);
+  assert.equal(report.ok,true);
+  const draft={...item.results[0],...report.values,targetRpe:8};
+  assert.equal(previewNextSetLoad(item,0,session,draft,0).weight,105);
+  const edited={...item,results:[{...draft,done:true},manual]};
+  assert.equal(automaticSetDraft(edited,1,session,manual,true,0).weight,101.25);
+  assert.equal(edited.targetRpe,8);
+ }
+});
+
+for(const [language,first,corrected,reserve] of [
+ ['HE','הרמתי מאה קילו לשמונה חזרות ב־RPE שש','הרמתי 100 קילו 8 חזרות וה־RPE שלי היה תשע','הרמתי 100 קילו ל-8 חזרות ונשארו לי שתי חזרות ברזרבה'],
+ ['EN','I lifted one hundred kilos for eight reps at RPE six','I lifted 100 kg for 8 reps and my RPE was nine','I lifted 100 kg for 8 reps and I had two in reserve']
+]){
+ test(language+' first-person lift report updates the estimate while preserving target and manual load',()=>{
+  const item={exerciseId:'bench',unit:'reps',targetRpe:8,results:Array.from({length:2},()=>({done:false,amount:8,weight:100,actualRpe:null}))};
+  const session={before:0,after:null};
+  const manual={...item.results[1],targetRpe:8,weightSource:'manual',weight:101.25};
+  for(const [text,actualRpe,next] of [[first,6,105],[corrected,9,97.5],[reserve,8,100]]){
+   const report=parseSetDictation(text,opts);
+   assert.deepEqual(report,{ok:true,values:{weight:100,amount:8,actualRpe}},text);
+   const draft={...item.results[0],...report.values,targetRpe:8};
+   assert.equal(previewNextSetLoad(item,0,session,draft,0).weight,next);
+   const edited={...item,results:[{...draft,done:true},manual]};
+   assert.equal(automaticSetDraft(edited,1,session,manual,true,0).weight,101.25);
+   assert.equal(edited.targetRpe,8);
+  }
+ });
+}
+test('first-person lift wording needs a single explicit load and a complete set',()=>{
+ for(const text of [
+  'I lifted weight 100 8 reps RPE 6','הרמתי משקל 100 8 חזרות RPE 6',
+  'I lifted 100 kg 8 reps target RPE 8 actual RPE 6','הרמתי 100 קילו 8 חזרות יעד 8 RPE 6',
+  'I lifted 100 kg 8 reps RPE 6 pain 2','הרמתי 100 קילו 8 חזרות RPE 6 כאב 2',
+  'I lifted 100 kg 8 reps RPE 6 and I lifted','הרמתי 100 קילו 8 חזרות RPE 6 הרמתי',
+  '100 kg I lifted 8 reps RPE 6','100 קילו הרמתי 8 חזרות RPE 6',
+  'I lifted 100 kg 8 reps','הרמתי 100 קילו 8 חזרות'
+ ])assert.equal(parseSetDictation(text,opts).ok,false,text);
+});
+
+for(const [language,easy,hard] of [
+ ['HE','הרמתי מאה קילו לשמונה באר פי אי שש','100 ק״ג ל-8 ב־RPE 9'],
+ ['EN','I lifted one hundred kilos for eight at an RPE of six','100 kg for 8 @ RIR 1'],
+]){
+ test(language+' short set report with an explicit load and rating recalculates only the automatic weight',()=>{
+  const item={exerciseId:'bench',unit:'reps',targetRpe:8,results:Array.from({length:2},()=>({done:false,amount:8,weight:100,actualRpe:null}))};
+  const session={before:0,after:null};
+  const manual={...item.results[1],targetRpe:8,weightSource:'manual',weight:96.375};
+  for(const [text,actualRpe,next] of [[easy,6,105],[hard,9,97.5]]){
+   const report=parseSetDictation(text,{...opts,requireMassUnit:true});
+   assert.deepEqual(report,{ok:true,values:{weight:100,amount:8,actualRpe}},text);
+   const draft={...item.results[0],...report.values,targetRpe:8};
+   assert.equal(previewNextSetLoad(item,0,session,draft,0).weight,next);
+   const edited={...item,results:[{...draft,done:true},manual]};
+   assert.equal(automaticSetDraft(edited,1,session,manual,true,0).weight,96.375);
+   assert.equal(edited.targetRpe,8);
+  }
+ });
+}
+test('short set reports preserve load units and half steps',()=>{
+ for(const text of ['100 lbs for 8 at RIR 2.5','100 פאונד ל־8 ב-RIR 2,5']){
+  assert.deepEqual(parseSetDictation(text,opts),{ok:true,values:{weight:45.359237,amount:8,actualRpe:7.5}},text);
+ }
+});
+test('short set reports cannot infer time, sets, unlabeled effort, a goal or another measurement',()=>{
+ for(const text of [
+  '100 kg for 8 at RPE 6','100 קילו לשמונה ב-RPE 6',
+ ])for(const unit of ['seconds','minutes'])assert.equal(parseSetDictation(text,{...opts,unit}).ok,false,text);
+ for(const text of [
+  'weight 100 for 8 at RPE 6','100 kg for 8 at 6','100 kg for 8 RPE 6','100 kg for 8 at target RPE 6',
+  '100 kg for 8 sets at RPE 6','100 kg for 8.5 at RPE 6','100 kg for -8 at RPE 6',
+  '100 kg for 8 at RPE 6 pain 2','100 kg for 8 at RPE 6 RPE 8','100 kg for 8 at RPE',
+  '100 קילו ל-8 ביעד RPE 8','100 קילו ל-8 ב-RPE 6 כאב 3','100 קילו ל-8 ב-RPE 6 ולא 9',
+  '100 קילו ל -8 ב-RPE 6','100 קילו ל--8 ב-RPE 6','100 קילו ל-8 סטים ב-RPE 6',
+  '100 קילו ל-8 ב-RPE 6 וחצי חזרה','100 קילו ל-8 ב-RPE 6 ב-RIR 3',
+ ])assert.equal(parseSetDictation(text,opts).ok,false,text);
+});
+
+for(const [lang,performed,correction,reserve] of [
+ ['HE actual','מאה קילו לשמונה, בפועל אר פי אי','100 קילו כפול 8, בפועל RPE 9','100 קילו ל-8, בפועל RIR 2'],
+ ['EN actual','one hundred kilos for eight, actual RPE','100 kg × 8, actual RPE 9','100 kg for 8, actual RIR 2'],
+ ['HE felt like','עשיתי 100 קילו 8 חזרות וזה הרגיש כמו RPE','100 קילו כפול 8 והרגיש כמו RPE של 9','8 חזרות עם 100 קילו, זה הרגיש כמו RIR 2'],
+ ['EN felt like','100 kg for eight reps, felt like an RPE of','100 kg × 8 and it felt like an RPE of 9','8 reps with 100 kg, that felt like RIR 2'],
+ ['HE short count','מאה קילו לשמונה, יצא לי אר פי אי','100 קילו ל-8, הייתי ב־RPE 9','100 קילו ל־8, זה היה RIR 2'],
+ ['EN short count','one hundred kilos for eight, my RPE was','100 kg for 8. I was at RPE 9','100 kg for 8, it was an RIR of 2'],
+ ['HE first person','עשיתי מאה קילו לשמונה חזרות, הייתי באר פי אי','100 קילו כפול 8 והייתי ב־RPE של 9','8 חזרות עם 100 קילו, הייתי על RIR 2'],
+ ['EN first person','I did one hundred kilos for eight reps, I was at RPE','100 kg × 8 and I was at an RPE of 9','8 reps with 100 kg. I was at an RIR of 2'],
+ ['HE','עשיתי מאה קילו לשמונה חזרות, זה היה אר פי אי','100 קילו כפול 8 וזה יצא RPE של 9','8 חזרות עם 100 קילו, זה היה RIR 2'],
+ ['EN','I did one hundred kilos for eight reps, it was RPE','100 kg × 8 and that was an RPE of 9','8 reps with 100 kg. It was an RIR of 2']
+]){
+ test(lang+' past-tense rating after a set updates the next suggestion and keeps a manual choice',()=>{
+  const item={exerciseId:'bench',unit:'reps',targetRpe:8,results:Array.from({length:2},()=>({done:false,amount:8,weight:100,actualRpe:null}))};
+  const session={before:0,after:null};
+  assert.equal(parseSetDictation(performed,opts).ok,false);
+  const first=joinDictation(performed,lang.startsWith('HE')?'שש':'six',' ');
+  for(const [text,actualRpe,next] of [[first,6,105],[correction,9,97.5],[reserve,8,100]]){
+   const report=parseSetDictation(text,opts);
+   assert.deepEqual(report,{ok:true,values:{weight:100,amount:8,actualRpe}},text);
+   const draft={...item.results[0],...report.values,targetRpe:8};
+   assert.equal(previewNextSetLoad(item,0,session,draft,0).weight,next);
+   const manual={...item.results[1],weightSource:'manual',weight:101.25};
+   const saved={...item,results:[{...draft,done:true},manual]};
+   assert.equal(automaticSetDraft(saved,1,session,manual,true,0).weight,101.25);
+   assert.equal(saved.targetRpe,8);
+  }
+ });
+}
+test('explicit actual ratings retain half steps across mobile punctuation and Hebrew prefixes',()=>{
+ for(const text of [
+  '100 קילו ל-8 ובפועל ה-RPE היה 6.5','100 קילו ל־8 בפועל RPE של 6.5',
+  '100 kg × 8. Actual RPE 6½','100kgx8,actual RPE 6,5',
+ ])assert.deepEqual(parseSetDictation(text,opts),{ok:true,values:{weight:100,amount:8,actualRpe:6.5}},text);
+});
+test('short actual ratings require a full set and a single explicit score',()=>{
+ for(const text of [
+  '100 kg for 8, actual 6','100 קילו ל-8, בפועל 6',
+  '100 kg for 8, actual RPE','100 קילו ל-8, בפועל RIR',
+  '100 kg × 8, actual target RPE 6','100 קילו כפול 8, בפועל יעד RPE 6',
+  '100 kg for 8, actual RPE 6 target RPE 8','100 קילו ל-8, בפועל RPE 6 כאב 3',
+  '100 kg for 8, actual RPE 6 RIR 2','100 קילו ל-8, בפועל RPE 6 לא 9',
+  '100 kg for 8, actual 2 in reserve','100 קילו ל-8 בפועל שתי חזרות ברזרבה',
+ ])assert.equal(parseSetDictation(text,opts).ok,false,text);
+ for(const unit of ['seconds','minutes']){
+  for(const text of ['100 kg for 8, actual RPE 6','100 קילו כפול 8, בפועל RPE 6',
+   '100 kg × 8, actual RIR 2','100 קילו ל-8, בפועל RIR 2']){
+   assert.equal(parseSetDictation(text,{...opts,unit}).ok,false,text);
+  }
+ }
+});
+test('a personal report after a short count still requires rep mode and one unambiguous result',()=>{
+ for(const text of ['100 kg for 8, I had two in reserve','100 קילו לשמונה, נשארו לי שתי חזרות ברזרבה']){
+  assert.deepEqual(parseSetDictation(text,opts),{ok:true,values:{weight:100,amount:8,actualRpe:8}},text);
+ }
+ for(const text of ['100 kg for 8, my RPE was 6','100 קילו ל-8, יצא לי RPE 6',
+  '100 kg for eight, felt like RPE 6','מאה קילו לשמונה, זה הרגיש כמו אר פי אי שש']){
+  for(const unit of ['seconds','minutes'])assert.equal(parseSetDictation(text,{...opts,unit}).ok,false,text);
+  assert.deepEqual(parseSetDictation(text,{...opts,requireMassUnit:true}),{ok:true,values:{weight:100,amount:8,actualRpe:6}},text);
+ }
+ for(const text of [
+  '100 kg for 8, my target RPE was 8','100 קילו ל-8, יצא לי יעד RPE 8',
+  '100 kg for 8, I had 2 reps left','100 kg for 8, my effort was 6',
+  '100 kg for 8, my RPE was 6 pain 2','100 קילו ל-8, יצא לי RPE 6 RIR 2',
+  'weight 100 for 8, my RPE was 6','100 קילו ל -8, יצא לי RPE 6',
+  '100 kg for 8, it was 6','100 קילו ל-8, יצא לי 6',
+  '100 kg for 8.5, my RPE was 6','100 קילו ל-8 סטים, יצא לי RPE 6'
+ ])assert.equal(parseSetDictation(text,opts).ok,false,text);
+});
+test('past-tense rating requires a completed load and count, one explicit label and no conflicting details',()=>{
+ for(const text of [
+  'I was at RPE 6 100 kg 8 reps','100 קילו הייתי ב-RPE 6 8 חזרות',
+  '100 kg × 8 I was at 6','100 קילו 8 חזרות הייתי על 6',
+  '100 kg 8 reps I was not at RPE 6','100 קילו 8 חזרות לא הייתי ב-RPE 6',
+  '100 kg 8 reps I was at target RPE 8','100 קילו 8 חזרות הייתי על יעד RPE 8',
+  '100 kg 8 reps I was at RPE 6 pain 2','100 קילו כפול 8 והייתי ב-RPE 6 כאב 2',
+  '100 kg 8 reps I was at RPE 6 RPE 9','100 קילו 8 חזרות הייתי על RIR 2 בעצם 1',
+  'weight 100 8 reps I was at RPE 6','משקל 100 8 חזרות הייתי ב-RPE 6',
+  '100 kg for 8, felt like 6','100 קילו 8 חזרות זה הרגיש כמו 6',
+  '100 kg × 8 felt like target RPE 6','100 קילו 8 חזרות לא הרגיש כמו RPE 6',
+  '100 kg 8 reps felt like RPE 6 RPE 9','100 קילו ל-8, זה הרגיש כמו RPE 6 כאב 2',
+  'weight 100 8 reps felt like RPE 6','100 קילו זה הרגיש כמו RPE 6 8 חזרות',
+  'it was RPE 6 100 kg 8 reps','100 קילו זה היה RPE 6 8 חזרות',
+  'weight 100 8 reps it was RPE 6','משקל 100 8 חזרות זה היה RPE 6',
+  '100 kg × 8 it was 6','100 קילו 8 חזרות זה היה 6 RPE',
+  '100 kg 8 reps it was RPE target RPE 6','100 קילו 8 חזרות זה היה RPE יעד RPE 6',
+  '100 kg 8 reps it was not RPE 6','100 קילו 8 חזרות זה לא היה RPE 6',
+  '100 kg 8 reps I had a target RPE 8','100 קילו 8 חזרות היה לי יעד RPE 8',
+  '100 kg 8 reps that was an RPE of 6 pain 2','100 קילו 8 חזרות וזה יצא RPE 6 כאב 2',
+  '100 kg 8 reps it was RPE 6 RIR 2','100 קילו 8 חזרות זה היה RPE 6 בעצם 9',
+  '100 kg 8 reps it was an RIR of . 5','100 קילו 8 חזרות זה יצא RPE 6 ו'
+ ])assert.equal(parseSetDictation(text,opts).ok,false,text);
+});
+
+for(const [name,count,effort] of [
+ ['HE possessive','100 קילו 8 חזרות,','ה-RPE שלי: 6'],
+ ['EN possessive','100 kg 8 reps,','my RPE: 6'],
+ ['EN possessive short','one hundred kilos for eight,','and my RPE six'],
+ ['EN possessive reserve','100 kg × 8.','My RIR 4'],
+ ['HE actual','100 קילו 8 חזרות,','ה-RPE בפועל: 6'],
+ ['EN actual','100 kg 8 reps,','my actual RPE: 6'],
+ ['HE actual short','מאה קילו לשמונה,','וה־RPE שלי בפועל שש'],
+ ['EN actual short','one hundred kilos for eight,','and my actual RPE six'],
+ ['HE short','מאה קילו לשמונה,','באר פי אי שש'],
+ ['EN short','one hundred kilos for eight,','at an RPE of six'],
+ ['HE product','100 קילו כפול 8,','ב־RPE 6'],
+ ['EN product','100 kg × 8,','@ RPE 6'],
+ ['HE product sentence','מאה קילו כפול שמונה.','אר פי אי שש'],
+ ['EN product sentence','one hundred kilos times eight reps.','RPE six'],
+ ['HE explicit','100 קילו ל-8 חזרות.','ב-RPE 6'],
+ ['EN explicit','100 kg for 8 reps.','At RPE 6']
+]){
+ test(name+' accepts a pause before labelled actual effort and respects a manual weight after correction',()=>{
+  const parse=text=>parseSetDictation(text,{...opts,requireMassUnit:true});
+  assert.equal(parse(count).ok,false);
+  const first=joinDictation(count,effort,' ');
+  const correction=joinDictation(count,name.startsWith('HE')?'ב-RIR 1':'at RIR 1',' ');
+  const manual={done:false,amount:8,weight:96.375,weightSource:'manual',targetRpe:8};
+  const item={exerciseId:'bench',unit:'reps',targetRpe:8,results:[{done:false,amount:8,weight:100},manual]};
+  for(const [text,actualRpe,next] of [[first,6,105],[correction,9,97.5]]){
+   const report=parse(text);
+   assert.deepEqual(report,{ok:true,values:{weight:100,amount:8,actualRpe}},text);
+   const logged={...item,results:[{...report.values,done:true},manual]};
+   const session={before:0,after:null};
+   assert.equal(automaticSetDraft(logged,1,session,{...manual,weightSource:'automatic'},true,0).weight,next);
+   assert.equal(automaticSetDraft(logged,1,session,manual,true,0).weight,96.375);
+   assert.equal(logged.targetRpe,8);
+  }
+ });
+}
+test('a second sentence after a set product needs a complete rating from final speech',()=>{
+ for(const [count,label] of [['100kgx8.','R.I.R. 0.5'],['100 ק״ג × 8.','אר אי אר חצי']]){
+  const seen=new Set(),first={isFinal:true,0:{transcript:count}},last={isFinal:false,0:{transcript:label}};
+  const start=readRecognitionEvent({resultIndex:0,results:[first,last]},seen);
+  assert.equal(parseSetDictation(start.finalText,opts).ok,false);
+  const end=readRecognitionEvent({resultIndex:1,results:[first,{...last,isFinal:true}]},seen);
+  const text=joinDictation(start.finalText,end.finalText,' ');
+  assert.deepEqual(parseSetDictation(text,opts),{ok:true,values:{weight:100,amount:8,actualRpe:9.5}},text);
+  for(const unit of ['seconds','minutes'])assert.equal(parseSetDictation(text,{...opts,unit}).ok,false,text);
+ }
+});
+
+test('a pause before effort cannot disguise competing values or turn a duration into reps',()=>{
+ for(const text of [
+  '100kgx8. 5 RPE','100kgx8. RPE','100kgx8. RIR. 5','100kgx8. RPE 6 RIR 2',
+  '100 קילו כפול שמונה. יעד RPE 6','100 קילו כפול 8. RPE 6 כאב 3','100 קילו כפול 8. מאמץ 6',
+  '100 kg for 8, at 6','100 kg for 8, RPE 6','100 קילו ל-8, ביעד RPE 6',
+  '100 kg × 8, at target RPE 6','100 kg for 8. At RPE 6 RPE 9','100 קילו כפול 8, ב-RPE 6 כאב 3',
+  '100 kg for 8.5, at RPE 6','100 קילו ל-8,5 ב-RPE 6','100 kg for 8, 5 at RPE 6',
+  '100 kg for 8, at RIR. 5','100 kg x 8, at RPE','100 קילו ל -8, ב-RPE 6'
+ ])assert.equal(parseSetDictation(text,opts).ok,false,text);
+ for(const unit of ['seconds','minutes'])for(const text of ['100 kg for 8, at RPE 6','100 קילו כפול 8, ב-RPE 6'])
+  assert.equal(parseSetDictation(text,{...opts,unit}).ok,false,text);
+});
+test('punctuation before a rating preserves decimal reserves and pound conversion',()=>{
+ for(const text of ['100 lb for 8. At RIR 0.5','100 פאונד כפול 8, ב־RIR 0,5'])
+  assert.deepEqual(parseSetDictation(text,opts),{ok:true,values:{weight:45.359237,amount:8,actualRpe:9.5}},text);
+});
+
+test('unlabelled seconds after whole minutes cannot become effort when a transcript stops at RPE or RIR',()=>{
+ for(const text of [
+  '0 kg 1 minute:05 RPE','0 kg 1 min 05 R.I.R.','0 kg two minutes and five RPE',
+  '0 kg for a minute, 5 RIR','0 קילו שתי דקות 5 אר פי אי','0 קילו דקה אחת 5 RIR','0 קילו דקה, 5 RPE',
+ ])for(const unit of ['seconds','minutes'])assert.equal(parseSetDictation(text,{...opts,unit}).ok,false,text);
+});
+
+test('a pause between explicit minutes and seconds keeps the entire hold and the final rating',()=>{
+ for(const [first,last] of [
+  ['0 kg for a minute,','five seconds at RPE 7'],['0 kg 1 min,','05 sec RIR 3'],
+  ['0 kg one minute,','and five seconds RPE 7'],['0 קילו דקה,','חמש שניות אר פי אי שבע'],
+  ['0 קילו דקה אחת,','ו־5 שניות ב־RIR 3'],
+ ]){
+  const seen=new Set(),a={isFinal:true,0:{transcript:first}},b={isFinal:false,0:{transcript:last}};
+  const initial=readRecognitionEvent({resultIndex:0,results:[a,b]},seen);
+  assert.equal(parseSetDictation(initial.finalText,{...opts,unit:'seconds'}).ok,false);
+  const end=readRecognitionEvent({resultIndex:1,results:[a,{...b,isFinal:true}]},seen);
+  const text=joinDictation(initial.finalText,end.finalText,' ');
+  assert.deepEqual(parseSetDictation(text,{...opts,unit:'seconds'}),{ok:true,values:{weight:0,amount:65,actualRpe:7}},text);
+  for(const unit of ['minutes','reps'])assert.equal(parseSetDictation(text,{...opts,unit}).ok,false,text);
+ }
+});
+
+test('timed effort keeps explicit ratings and rejects detached decimals and competing durations',()=>{
+ assert.deepEqual(parseSetDictation('0 kg 8 reps 7 RPE',opts),{ok:true,values:{weight:0,amount:8,actualRpe:7}});
+ for(const [phrase,amount] of [
+  ['1 minute RPE 7',60],['דקה אחת אר אי אר 3',60],['1 minute at 7 RPE',60],
+  ['1 minute,at 7 RPE',60],['2 דקות ב 3 RIR',120],['1 minute @ 7 RPE',60],
+  ['1 minute 5 seconds 7 RPE',65],['1.5 minutes 7 RPE',90],['2 minutes, 5 seconds at RIR 3',125],
+ ])assert.deepEqual(parseSetDictation('0 kg '+phrase,{...opts,unit:'seconds'}),{ok:true,values:{weight:0,amount,actualRpe:7}},phrase);
+ for(const phrase of [
+  '1 minute ,5 seconds','1 minute, 60 seconds','1 minute, 5.5 seconds','1.5 minutes, 5 seconds',
+  '1 minute, 5 seconds, 6 seconds','1 minute, 5 reps','דקה, 5 שניות כאב 3','1 minute, 5 seconds RIR 2',
+ ])assert.equal(parseSetDictation('0 kg '+phrase+' RPE 7',{...opts,unit:'seconds'}).ok,false,phrase);
+});
+
+for(const [lang,prefix,suffix,personal] of [
+ ['HE','מאה קילו כפול שמונה. אר אי אר נקודה','חמש','100 קילו 8 חזרות ה-RIR שלי היה נקודה 5'],
+ ['EN','100kgx8. RIR point','five','100 kg 8 reps my RIR was point 5'],
+]){
+ test(lang+' spoken decimal reserve waits for the final half and preserves a manual choice',()=>{
+  const seen=new Set(),first={isFinal:true,0:{transcript:prefix}},last={isFinal:false,0:{transcript:suffix}};
+  const start=readRecognitionEvent({resultIndex:0,results:[first,last]},seen);
+  assert.equal(parseSetDictation(start.finalText,opts).ok,false);
+  const end=readRecognitionEvent({resultIndex:1,results:[first,{...last,isFinal:true}]},seen);
+  const spoken=joinDictation(start.finalText,end.finalText,' ');
+  const manual={done:false,amount:8,weight:96.375,weightSource:'manual',targetRpe:8};
+  const item={exerciseId:'bench',unit:'reps',targetRpe:8,results:[{done:false,amount:8,weight:100},manual]};
+  const session={before:0,after:null};
+  const firstReport=parseSetDictation('100 kg 8 reps RPE 6',opts);
+  assert.ok(firstReport.ok);
+  const automatic={...manual,weight:previewNextSetLoad(item,0,session,firstReport.values,0).weight,weightSource:'automatic'};
+  assert.equal(automatic.weight,105);
+  for(const text of [spoken,personal,'100 kg 8 reps RIR 0.5']){
+   const report=parseSetDictation(text,opts);
+   assert.deepEqual(report,{ok:true,values:{weight:100,amount:8,actualRpe:9.5}},text);
+   const logged={...item,results:[{...report.values,done:true},manual]};
+   assert.equal(automaticSetDraft(logged,1,session,automatic,true,0).weight,96.25);
+   assert.equal(automaticSetDraft(logged,1,session,manual,true,0).weight,96.375);
+   assert.equal(logged.targetRpe,8);
+  }
+ });
+}
+test('spoken decimal reserve requires one explicit RIR and a complete half',()=>{
+ for(const text of [
+  '100 kg 8 reps RPE point five','100 קילו 8 חזרות נקודה חמש','100 kg 8 reps RIR point',
+  '100kgx8 RIRpoint five','100 קילו 8 חזרות אר אי ארנקודה חמש',
+  '100 kg 8 reps RIR point five zero','100kgx8 RIR point 5.5','100kgx8 RIR point 5/10',
+  '100 kg 8 reps target RIR point five','100 kg 8 reps RIR point five RPE 6',
+  '100 קילו 8 חזרות RIR נקודה 5 כאב 2','100 קילו 8 חזרות אר אי אר נקודה חמש ולא אחת',
+  '100 קילו 8 חזרות יעד RIR נקודה חמש','100 kg 8 reps RIR. 5'
+ ])assert.equal(parseSetDictation(text,opts).ok,false,text);
+});
+
+for(const language of ['he-IL','en-US']){
+ test(language+' blocked speech properties leave keyboard reports available',async()=>{
+  const denied=()=>{throw new DOMException('Speech unavailable','SecurityError');};
+  const host={get SpeechRecognition(){return denied();},get webkitSpeechRecognition(){return denied();}};
+  assert.deepEqual(recognitionConstructors(host),[]);
+  assert.equal((await inspectLocalRecognition(host,language)).recognition,null);
+  assert.equal(prepareWorkoutBrowserRecognition(host,language,true),null);
+  const text=language==='he-IL'?'100 קילו 8 חזרות RPE 6':'100 kg 8 reps RPE 6';
+  assert.deepEqual(parseSetDictation(text,opts),{ok:true,values:{weight:100,amount:8,actualRpe:6}});
+ });
+ for(const blocked of ['SpeechRecognition','webkitSpeechRecognition','available']){
+  test(language+' local speech is independent of blocked '+blocked,async()=>{
+   let starts=0,checks=0;
+   class Local{
+    processLocally=false;
+    static async available(options){checks++;assert.deepEqual(options,{langs:[language],processLocally:true});return 'available';}
+    start(){starts++;}
+    stop(){}
+    abort(){}
+   }
+   const denied=()=>{throw new DOMException('Speech unavailable','SecurityError');};
+   const host={SpeechRecognition:Local,webkitSpeechRecognition:Local};
+   if(blocked==='available')host.SpeechRecognition=class {static get available(){return denied();}};
+   else Object.defineProperty(host,blocked,{get:denied});
+   assert.equal(prepareWorkoutBrowserRecognition(host,language,false),null);
+   const {recognition}=await inspectLocalRecognition(host,language);
+   assert.ok(recognition instanceof Local);
+   assert.deepEqual([recognition.lang,recognition.processLocally,checks,starts],[language,true,1,0]);
+  });
+ }
+}
+
+test('personal actual scores without a verb still require one complete, unambiguous performance',()=>{
+ for(const [set,label] of [['100 קילו 8 חזרות','ה-RPE בפועל'],['100 kg 8 reps','my actual RPE'],['100 kg 8 reps','my RPE']]){
+  assert.deepEqual(parseSetDictation(set+', '+label+' 6.5/10',opts),{ok:true,values:{weight:100,amount:8,actualRpe:6.5}});
+  assert.equal(parseSetDictation(set+', '+label.replace('RPE','RIR')+' 0.5',opts).values?.actualRpe,9.5);
+  for(const suffix of ['',':',' 6 RPE 9',' 6/8',' 6 pain 2',' 6 כאב 3',' 6 target RPE 8',' 6 יעד 8',' 6.25',' -6']){
+   const text=set+', '+label+suffix;
+   assert.equal(parseSetDictation(text,opts).ok,false,text);
+  }
+ }
+ for(const text of ['100 קילו 8 חזרות ה-RPE המתוכנן 6','100 kg 8 reps my target RPE 6',
+  '100 kg 8 reps my actual 6','100 קילו 8 חזרות ה-RPE 6']){
+  assert.equal(parseSetDictation(text,opts).ok,false,text);
+ }
+ for(const unit of ['seconds','minutes'])for(const text of ['100 kg for 8 my actual RPE 6','100 kg for 8 my RPE 6','100 קילו ל-8 ה-RPE בפועל 6']){
+  assert.equal(parseSetDictation(text,{...opts,unit}).ok,false,text);
+ }
+});
+
+for(const [locale,stem,half,variants] of [
+ ['he','100 קילו לשמונה, ה־RIR שלי היה','חצי',['מאה קילו כפול שמונה יצא לי אר אי אר של חצי','100 קילו 8 חזרות ה-RIR שלי: חצי']],
+ ['en','100kgx8 my RIR was','half',['100 kg for 8, I got an RIR of half','100 kg 8 reps, my RIR: half']],
+]){
+ test(locale+' spoken half reserve after a personal label corrects only the automatic suggestion',()=>{
+  assert.equal(parseSetDictation(stem,opts).ok,false);
+  const automatic={done:false,amount:8,weight:105,weightSource:'automatic',targetRpe:8};
+  const manual={...automatic,weight:96.375,weightSource:'manual'};
+  for(const text of [joinDictation(stem,half,' '),...variants]){
+   const report=parseSetDictation(text,opts);
+   assert.deepEqual(report,{ok:true,values:{weight:100,amount:8,actualRpe:9.5}},text);
+   const item={exerciseId:'bench',unit:'reps',targetRpe:8,results:[{...report.values,done:true},automatic]};
+   const session={before:0,after:null};
+   assert.equal(automaticSetDraft(item,1,session,automatic,true,0).weight,96.25);
+   assert.equal(automaticSetDraft(item,1,session,manual,true,0).weight,96.375);
+   assert.equal(item.targetRpe,8);
+  }
+ });
+}
+test('spoken half needs one explicit reserve rating for a repetition set',()=>{
+ for(const text of [
+  '100kgx8 my RIR was half / 10','100 kg 8 reps my RIR was half a rep',
+  '100 kg 8 reps my RIR washalf','100 kg 8 reps my RPE was half',
+  '100 kg 8 reps my RIR was half RPE 6','100 kg 8 reps target RIR of half',
+  '100 קילו 8 חזרות ה-RIR שלי היה חצי כאב 2','100 קילו 8 חזרות יצא לי RIR של חצי ולא שתיים',
+  '100 קילו 8 חזרות ה-RIR שלי היה חצי מתוך 10','100 קילו 8 חזרות יעד RIR של חצי',
+ ])assert.equal(parseSetDictation(text,opts).ok,false,text);
+ for(const unit of ['seconds','minutes']){
+  assert.equal(parseSetDictation('0 kg 60 seconds my RIR was half',{...opts,unit}).ok,false);
+  assert.equal(parseSetDictation('0 קילו דקה ה-RIR שלי חצי',{...opts,unit}).ok,false);
+ }
+});
+
+for(const [lang,prefix,suffix,effort] of [
+ ['HE','100 קילו 8 חזרות RPE 6',' וחצי',6.5],
+ ['EN','100 kg 8 reps RPE 6',' and a half',6.5],
+ ['HE','100 קילו 8 חזרות RIR 1',',5',8.5],
+ ['EN','100 kg 8 reps RIR 1','.5',8.5]
+]){
+ const full=prefix+suffix;
+ const result=(transcript,isFinal)=>({0:{transcript},isFinal});
+ for(const mode of ['direct','revised interim','sentence end']){
+  test(lang+' '+effort+' warns when a single recognition result loses its ending '+mode,()=>{
+   const read=createSetRecognitionReader();
+   assert.equal(read({resultIndex:0,results:[result(full,false)]}).finalText,'');
+   if(mode==='revised interim')read({resultIndex:0,results:[result(prefix,false)]});
+   const final=prefix+(mode==='sentence end'?'.':'');
+   const received=read({resultIndex:0,results:[result(final,true)]});
+   assert.equal(received.finalText,final);
+   assert.equal(received.incomplete,true);
+   assert.equal(parseSetDictation(final,opts).values.actualRpe,effort===6.5?6:9);
+  });
+ }
+ test(lang+' '+effort+' keyboard correction changes the suggestion and keeps a manual choice',()=>{
+  const corrected=parseSetDictation(full,opts);
+  assert.equal(corrected.values.actualRpe,effort);
+  const item={exerciseId:'bench',unit:'reps',targetRpe:8,results:Array.from({length:2},()=>({done:false,amount:8,weight:100,actualRpe:null}))};
+  const session={before:0,after:null};
+  assert.equal(previewNextSetLoad(item,0,session,parseSetDictation(prefix,opts).values,0).weight,effort===6.5?105:97.5);
+  assert.equal(previewNextSetLoad(item,0,session,corrected.values,0).weight,effort===6.5?103.75:98.75);
+  const manual={...item.results[1],weight:96.375,weightSource:'manual',targetRpe:8};
+  item.results[0]={...corrected.values,done:true};
+  assert.equal(automaticSetDraft(item,1,session,manual,true,0).weight,96.375);
+  assert.equal(item.targetRpe,8);
+ });
+ test(lang+' '+effort+' complete finals and punctuation changes do not leave a missing speech warning',()=>{
+  for(const [initial,final] of [[full,full],[prefix+'.',prefix],[full,prefix.slice(0,-1)+'7']]){
+   const read=createSetRecognitionReader();
+   read({resultIndex:0,results:[result(initial,false)]});
+   const received=read({resultIndex:0,results:[result(final,true)]});
+   assert.equal(received.finalText,final);
+   assert.equal(received.incomplete,false);
+  }
+ });
+}
+
+for(const [prefix,suffix] of [['100 קילו 8 חזרות RPE 6','וחצי'],['100 kg 8 reps RPE 6','and a half']]){
+ test('a later final can resolve a shortened result without repeating the prefix '+suffix,()=>{
+  const read=createSetRecognitionReader(),first={isFinal:true,0:{transcript:prefix}};
+  read({resultIndex:0,results:[{isFinal:false,0:{transcript:prefix+' '+suffix}}]});
+  const start=read({resultIndex:0,results:[first]});
+  assert.equal(start.incomplete,true);
+  const end=read({resultIndex:1,results:[first,{isFinal:true,0:{transcript:suffix}}]});
+  assert.equal(end.incomplete,false);
+  assert.equal(end.finalText,suffix);
+  assert.equal(parseSetDictation(joinDictation(start.finalText,end.finalText,' '),opts).values.actualRpe,6.5);
+ });
+}
+
+for(const [lang,initial,final,weight,actualRpe] of [
+ ['HE','12,5 קילו 8 חזרות RPE 6','125 קילו, 8 חזרות, RPE 6.',125,6],
+ ['EN','12.5 kg 8 reps RPE 6','125 kg, 8 reps, RPE 6.',125,6],
+ ['HE','8 חזרות עם 12.5 קילו RPE 6','8 חזרות עם 12 קילו RPE 6',12,6],
+ ['EN','8 reps with 12.5 kg RPE 6','8 reps with 12 kg RPE 6',12,6],
+ ['HE','100 קילו 8 חזרות RIR 1,5','100 קילו, 8 חזרות, RIR 1',100,9],
+ ['EN','100 kg 8 reps RPE 6.5','100 kg, 8 reps, RPE 6.',100,6]
+]){
+ for(const revised of [false,true])test(lang+' decimal change in speech '+final+' revised='+revised,()=>{
+  const read=createSetRecognitionReader();
+  const send=(transcript,isFinal)=>read({resultIndex:0,results:[{0:{transcript},isFinal}]});
+  assert.equal(send(initial,false).finalText,'');
+  if(revised)send(final,false);
+  const received=send(final,true);
+  assert.equal(received.finalText,final);
+  assert.deepEqual(parseSetDictation(received.finalText,opts).values,{weight,amount:8,actualRpe});
+  assert.notDeepEqual(parseSetDictation(initial,opts).values,{weight,amount:8,actualRpe});
+  assert.equal(received.decimalRisk,true);
+ });
+}
+test('decimal change in speech can resolve before finalization or span two results',()=>{
+ const chunk=(transcript,isFinal)=>({0:{transcript},isFinal});
+ for(const [initial,interim,final,risk] of [
+  ['12.5 kg','125 kg','12,5 kg',false],
+  ['12.5 kg','12.5 kg','15 kg',false],
+  ['12.0 kg','12.0 kg','12 kg',false],
+  ['12.5 kg','125 kg','125 kg',true]
+ ]){
+  const read=createSetRecognitionReader();
+  const prefix=chunk('8 reps at',true);
+  read({resultIndex:0,results:[prefix,chunk(initial,false)]});
+  read({resultIndex:1,results:[prefix,chunk(interim,false)]});
+  const result=read({resultIndex:1,results:[prefix,chunk(final+' RPE 6',true)]});
+  assert.equal(result.finalText,final+' RPE 6');
+  assert.equal(result.decimalRisk,risk,final);
+ }
+});
+
+for(const [initial,final,expected] of [
+ ['I lifted twelve point five kilos eight reps RPE six','125 kg, 8 reps, RPE 6.',125],
+ ['הרמתי שתיים עשרה נקודה חמש קילו שמונה חזרות RPE שש','125 קילו, 8 חזרות, RPE 6.',125],
+ ['8 חזרות ב-12,5 קילו RPE 6','125 קילו 8 חזרות RPE 6',125],
+ ['I did 12 and a half pounds 8 reps RPE 6','125 lb 8 reps RPE 6',56.69904625],
+ ['12½ kg 8 reps RPE 6','125 kg 8 reps RPE 6',125],
+ ['.5 kg 8 reps RPE 6','5 kg 8 reps RPE 6',5],
+ ['0.5 קילו 8 חזרות RPE 6','5 קילו 8 חזרות RPE 6',5],
+ ['I did 12.5 kg 8 reps RPE 6','12 kg 8 reps RPE 6',12]
+]){
+ test('spoken load loses a fraction after rewording · '+initial,()=>{
+  const read=createSetRecognitionReader();
+  const send=(transcript,isFinal)=>read({resultIndex:0,results:[{0:{transcript},isFinal}]});
+  assert.equal(send(initial,false).finalText,'');
+  send(final,false);
+  const result=send(final,true);
+  assert.equal(result.finalText,final);
+  const parsed=parseSetDictation(result.finalText,opts);
+  assert.deepEqual(parsed.values,{weight:expected,amount:8,actualRpe:6});
+  assert.notEqual(parseSetDictation(initial,opts).values.weight,expected);
+  assert.equal(result.decimalRisk,true);
+ });
+}
+
+test('spoken load survives a missing unit in an intermediate revision',()=>{
+ const read=createSetRecognitionReader();
+ const chunk=(transcript,isFinal)=>({0:{transcript},isFinal});
+ read({resultIndex:0,results:[chunk('twelve point five kilos',false)]});
+ read({resultIndex:0,results:[chunk('125',false)]});
+ const load=chunk('125 kg',true);
+ read({resultIndex:0,results:[load,chunk('8 reps',false)]});
+ const end=read({resultIndex:1,results:[load,chunk('8 reps RPE 6',true)]});
+ assert.equal(end.finalText,'8 reps RPE 6');
+ assert.equal(end.decimalRisk,true);
+});
+
+test('spoken load check ignores unrelated numbers and clears on a corrected final',()=>{
+ for(const [initial,final] of [
+  ['twelve point five kilos','12.5 kg 8 reps RPE 6'],
+  ['שתיים עשרה וחצי קילו','12,5 קילו 8 חזרות RPE 6'],
+  ['twelve point five kilos','15 kg 8 reps RPE 6'],
+  ['twelve point five kilos','125 lb 8 reps RPE 6'],
+  ['12.5 kg or 80 kg','I did 125 kg 8 reps RPE 6'],
+  ['I did 12.5 kg','8 kg 12 reps RPE 6'],
+  ['1.5 minutes','I did 15 kg 8 reps RPE 6']
+ ]){
+  const read=createSetRecognitionReader();
+  const send=(transcript,isFinal)=>read({resultIndex:0,results:[{0:{transcript},isFinal}]});
+  send(initial,false);
+  if(final.startsWith('12.5'))send('125 kg',false);
+  assert.equal(send(final,true).decimalRisk,false,initial+' -> '+final);
+ }
+});
+
+for(const [initial,final,from,to] of [
+ ['100 kg 8 reps RIR 0.5','100 kg 8 reps RIR 5',9.5,5],
+ ['100 קילו 8 חזרות RIR 0,5','100 קילו 8 חזרות RIR 5',9.5,5],
+ ['100 kg 8 reps RIR .5','100 kg 8 reps RIR 5',9.5,5],
+ ['100 kg 8 reps RIR point five','100 kg 8 reps RIR 5',9.5,5],
+ ['מאה קילו שמונה חזרות אר אי אר חצי','100 קילו 8 חזרות RIR 5',9.5,5],
+ ['100 kg 8 reps RIR half','100 kg 8 reps RIR 0',9.5,10],
+ ['מאה קילו שמונה חזרות אר אי אר אחת וחצי','100 קילו 8 חזרות RIR 1',8.5,9],
+ ['one hundred kilos eight reps RPE six and a half','100 kg 8 reps RPE 6',6.5,6],
+ ['מאה קילו שמונה חזרות אר פי אי תשע וחצי','100 קילו 8 חזרות RPE 9',9.5,9],
+ ['100 kg 8 reps my actual RPE was eight and a half','100 kg 8 reps RPE 8',8.5,8],
+ ['100 קילו 8 חזרות ה-RPE שלי בפועל היה שמונה וחצי','100 קילו 8 חזרות RPE 8',8.5,8],
+ ['100 kg 8 reps RPE 8.5','100 kg 8 reps my RPE was 8',8.5,8],
+ ['100 קילו 8 חזרות RPE 8.5','100 קילו 8 חזרות ה-RPE שלי היה 8',8.5,8],
+ ['100 kg 8 reps my effort was eight and a half out of ten','100 kg 8 reps effort 8/10',8.5,8],
+ ['100 kg 8 reps my RIR was point five','100 kg 8 reps RIR 5',9.5,5],
+ ['100 קילו 8 חזרות ה-RIR שלי היה חצי','100 קילו 8 חזרות RIR 5',9.5,5],
+ ['100 kg 8 reps 0.5 RIR','100 kg 8 reps 5 RIR',9.5,5],
+ ['100 kg 8 reps I had half a rep in reserve','100 kg 8 reps I had five reps in reserve',9.5,5],
+ ['100 קילו 8 חזרות נשארה לי חצי חזרה ברזרבה','100 קילו 8 חזרות נשארו לי חמש חזרות ברזרבה',9.5,5]
+]){
+ test('revised effort loses a half step · '+initial,()=>{
+  const read=createSetRecognitionReader();
+  const send=(transcript,isFinal)=>read({resultIndex:0,results:[{0:{transcript},isFinal}]});
+  assert.equal(parseSetDictation(initial,opts).values.actualRpe,from);
+  assert.equal(send(initial,false).finalText,'');
+  send(final,false);
+  const received=send(final,true);
+  assert.equal(received.finalText,final);
+  assert.equal(parseSetDictation(received.finalText,opts).values.actualRpe,to);
+  assert.equal(received.decimalRisk,true);
+ });
+}
+
+test('effort comparison respects the scale, ignores unrelated values and clears on correction',()=>{
+ for(const [initial,final] of [
+  ['RIR half','RPE 5'],['RPE six and a half','RIR 6'],['RIR half','RIR 3'],
+  ['RIR half or RIR 2','RIR 5'],['0.5 kg','RIR 5'],['RIR half','5 kg'],
+  ['RIR half','RIR 0,5'],['RPE six and a half','RPE 6.5']
+ ]){
+  const read=createSetRecognitionReader();
+  const send=(transcript,isFinal)=>read({resultIndex:0,results:[{0:{transcript},isFinal}]});
+  send(initial,false);
+  if(final==='RIR 0,5')send('RIR 5',false);
+  assert.equal(send(final,true).decimalRisk,false,initial+' -> '+final);
+ }
+});
+
+test('half reserve survives a split result and keyboard correction respects target and manual load',()=>{
+ const read=createSetRecognitionReader(),chunk=(transcript,isFinal)=>({isFinal,0:{transcript}});
+ const prefix=chunk('100 kg 8 reps',true);
+ read({resultIndex:0,results:[prefix,chunk('RIR half',false)]});
+ read({resultIndex:1,results:[prefix,chunk('RIR',false)]});
+ const last=read({resultIndex:1,results:[prefix,chunk('RIR 5',true)]});
+ assert.equal(last.finalText,'RIR 5');
+ assert.equal(last.decimalRisk,true);
+ const item={exerciseId:'bench',unit:'reps',targetRpe:8,results:Array.from({length:2},()=>({done:false,amount:8,weight:100,actualRpe:null}))};
+ const session={before:0,after:null};
+ const corrected=parseSetDictation('100 kg 8 reps RIR 0.5',opts).values;
+ assert.equal(previewNextSetLoad(item,0,session,corrected,0).weight,96.25);
+ item.results[0]={...corrected,done:true};
+ const manual={...item.results[1],weight:96.375,weightSource:'manual',targetRpe:8};
+ assert.equal(automaticSetDraft(item,1,session,manual,true,0).weight,96.375);
+ assert.equal(item.targetRpe,8);
+});
+
+test('personal effort comparison requires a single matching scale and accepts a restored fraction',()=>{
+ const initial='100 kg 8 reps I had half a rep in reserve';
+ for(const [start,end] of [
+  [initial,'100 kg 8 reps my RPE was 5'],
+  [initial,'100 kg 8 reps I had three reps in reserve'],
+  [initial,'100 kg 8 reps RIR 0.5'],
+  [initial+' or two in reserve','100 kg 8 reps RIR 5'],
+  ['100 kg 8 reps target RPE was eight and a half','100 kg 8 reps RPE 8'],
+  ['100 kg 8 reps my RPE was eight and a half','100 kg 8 reps RIR 8']
+ ]){
+  const read=createSetRecognitionReader();
+  const send=(transcript,isFinal)=>read({resultIndex:0,results:[{0:{transcript},isFinal}]});
+  send(start,false);
+  if(end.endsWith('0.5'))send('100 kg 8 reps RIR 5',false);
+  assert.equal(send(end,true).decimalRisk,false,start+' -> '+end);
+ }
+});
+
+for(const [prefix,options] of [
+ ['20 lb per side 8 reps',{...opts,displayUnit:'lb',perSide:true}],
+ ['10 kg 30 seconds',{...opts,unit:'seconds'}]
+]){
+ test('personal effort comparison uses workout units · '+prefix,()=>{
+  const read=createSetRecognitionReader(options);
+  const send=(suffix,isFinal)=>read({resultIndex:0,results:[{0:{transcript:prefix+suffix},isFinal}]});
+  send(' my RPE was eight and a half',false);
+  assert.equal(send(' RPE 8',true).decimalRisk,true);
+ });
+}
+
+test('personal RPE correction changes the suggestion but preserves a manual next load',()=>{
+ const session={before:0,after:null};
+ const item={exerciseId:'bench',unit:'reps',targetRpe:8,results:Array.from({length:2},()=>({done:false,amount:8,weight:100,actualRpe:null}))};
+ const rounded=parseSetDictation('100 kg 8 reps RPE 8',opts).values;
+ const corrected=parseSetDictation('100 kg 8 reps my actual RPE was eight and a half',opts).values;
+ assert.equal(previewNextSetLoad(item,0,session,rounded,0).weight,100);
+ assert.equal(previewNextSetLoad(item,0,session,corrected,0).weight,98.75);
+ item.results[0]={...corrected,done:true};
+ const manual={...item.results[1],weight:96.375,weightSource:'manual',targetRpe:8};
+ assert.equal(automaticSetDraft(item,1,session,manual,true,0).weight,96.375);
+ assert.equal(item.targetRpe,8);
+});
+
+for(const [initial,final,options=opts] of [
+ ['weight twelve point five 8 reps RPE 6','125 kg 8 reps RPE 6'],
+ ['משקל 12 וחצי 8 חזרות RPE 6','125 קילו 8 חזרות RPE 6'],
+ ['I did 12.5 kg 8 reps RPE 6','weight 125 reps 8 RPE 6'],
+ ['12,5 קילו 8 חזרות RPE 6','משקל 125 חזרות 8 RPE 6'],
+ ['weight 12.5 reps 8 RPE 6','8 reps weight 125 RPE 6'],
+ ['load twelve and a half per side 8 reps RPE 6','125 lb per side 8 reps RPE 6',{...opts,displayUnit:'lb',perSide:true}],
+ ['משקל 12.5 30 שניות RPE 6','12 קילו 30 שניות RPE 6',{...opts,unit:'seconds'}],
+ ['WEIGHT TWELVE POINT FIVE 8 REPS RPE 6','125 kg 8 reps RPE 6']
+]){
+ test('reworded load with a display unit requires decimal review · '+initial,()=>{
+  const read=createSetRecognitionReader(options);
+  const send=(transcript,isFinal)=>read({resultIndex:0,results:[{0:{transcript},isFinal}]});
+  const first=parseSetDictation(initial,options),last=parseSetDictation(final,options);
+  assert.ok(first.ok&&last.ok);
+  assert.notEqual(first.values.weight,last.values.weight);
+  assert.equal(send(initial,false).finalText,'');
+  send(final,false);
+  const result=send(final,true);
+  assert.equal(result.finalText,final);
+  assert.equal(result.decimalRisk,true);
+ });
+}
+
+for(const label of ['weight twelve point five','משקל 12 וחצי']){
+ test('isolated labelled load survives a split final · '+label,()=>{
+  const read=createSetRecognitionReader(opts);
+  const chunk=(transcript,isFinal)=>({0:{transcript},isFinal});
+  read({resultIndex:0,results:[chunk(label,false)]});
+  const prefix=chunk('125',true);
+  read({resultIndex:0,results:[prefix]});
+  const result=read({resultIndex:1,results:[prefix,chunk('kg 8 reps RPE 6',true)]});
+  assert.equal(result.finalText,'kg 8 reps RPE 6');
+  assert.equal(result.decimalRisk,true);
+ });
+}
+
+test('implicit load comparison needs one matching display unit and no competing values',()=>{
+ for(const [initial,final,options=opts] of [
+  ['weight twelve point five 8 reps RPE 6','125 lb 8 reps RPE 6'],
+  ['משקל 12 וחצי 8 חזרות RPE 6','125 קילו 8 חזרות RPE 6',{...opts,displayUnit:'lb'}],
+  ['weight twelve point five','125 kg 8 reps RPE 6',{...opts,requireMassUnit:true}],
+  ['weight twelve point five or weight 80','125 kg 8 reps RPE 6'],
+  ['target weight twelve point five 8 reps RPE 6','125 kg 8 reps RPE 6'],
+  ['twelve point five','125 kg 8 reps RPE 6'],
+  ['weight twelve point five 8 reps RPE 6','15 kg 8 reps RPE 6'],
+  ['weight twelve point five 8 reps RPE 6','12.5 kg 8 reps RPE 6']
+ ]){
+  const read=createSetRecognitionReader(options);
+  const send=(transcript,isFinal)=>read({resultIndex:0,results:[{0:{transcript},isFinal}]});
+  send(initial,false);
+  if(final.startsWith('12.5'))send('125 kg',false);
+  assert.equal(send(final,true).decimalRisk,false,initial+' -> '+final);
+ }
+});
+
+for(const [initial,final,options=opts] of [
+ ['1.25 kg 8 reps RPE 6','12.5 kg 8 reps RPE 6'],
+ ['משקל 1,25 חזרות 8 RPE 6','12,5 קילו 8 חזרות RPE 6'],
+ ['102.5 kg 8 reps RPE 6','8 reps weight 10.25 RPE 6'],
+ ['8 חזרות 82.5 קילו RPE 6','8.25 קילו 8 חזרות RPE 6'],
+ ['one point two five kilos 8 reps RPE 6','12.5 kg 8 reps RPE 6'],
+ ['0.875 kg 30 seconds RPE 6','87.5 kg 30 seconds RPE 6',{...opts,unit:'seconds'}],
+ ['1.25 lb per side 8 reps RPE 6','12.5 lb per side 8 reps RPE 6',{...opts,displayUnit:'lb',perSide:true}],
+ ['0.29 kg 8 reps RPE 6','2.9 kg 8 reps RPE 6']
+]){
+ test('shifted decimal requires review · '+initial,()=>{
+  const first=parseSetDictation(initial,options),last=parseSetDictation(final,options);
+  assert.ok(first.ok&&last.ok);
+  assert.notEqual(first.values.weight,last.values.weight);
+  for(const revised of [false,true]){
+   const read=createSetRecognitionReader(options);
+   const send=(transcript,isFinal)=>read({resultIndex:0,results:[{0:{transcript},isFinal}]});
+   send(initial,false);
+   if(revised)send(final,false);
+   const result=send(final,true);
+   assert.equal(result.finalText,final);
+   assert.equal(result.decimalRisk,true);
+  }
+ });
+}
+
+test('shifted decimal compares the same unit across segments and clears after correction',()=>{
+ const chunk=(transcript,isFinal)=>({0:{transcript},isFinal});
+ for(const [final,risk] of [['12.5 kg',true],['1,25 kg',false],['12.5 lb',false],['12.75 kg',false]]){
+  const read=createSetRecognitionReader(opts);
+  const prefix=chunk('8 reps',true);
+  read({resultIndex:0,results:[prefix,chunk('1.25 kg',false)]});
+  read({resultIndex:1,results:[prefix,chunk('12.5 kg',false)]});
+  const result=read({resultIndex:1,results:[prefix,chunk(final+' RPE 6',true)]});
+  assert.equal(result.decimalRisk,risk,final);
+ }
+});
+
+for(const [initial,final,actual,options=opts] of [
+ ['100 kg 8 reps RIR 2','100 kg 8 reps RPE 2',2],
+ ['100 קילו 8 חזרות אר פי אי שמונה','100 קילו 8 חזרות אר אי אר שמונה',2],
+ ['100 kg 8 reps with two reps in reserve','100 kg 8 reps RPE 2',2],
+ ['100 קילו 8 חזרות עם שתי חזרות ברזרבה','100 קילו 8 חזרות RPE 2',2],
+ ['100 kg 8 reps RPE 8.5','8 reps 100 kg RIR 1',9],
+ ['0 kg 30 seconds RIR 2','0 kg 30 seconds RPE 2',2,{...opts,unit:'seconds'}]
+]){
+ test('changed speech scale requires review without substituting effort · '+initial,()=>{
+  const first=parseSetDictation(initial,options),last=parseSetDictation(final,options);
+  assert.ok(first.ok&&last.ok);
+  assert.notEqual(first.values.actualRpe,last.values.actualRpe);
+  for(const repeated of [false,true]){
+   const read=createSetRecognitionReader(options);
+   const send=(transcript,isFinal)=>read({resultIndex:0,results:[{0:{transcript},isFinal}]});
+   send(initial,false);
+   if(repeated)send(final,false);
+   const result=send(final,true);
+   assert.equal(result.finalText,final);
+   assert.equal(parseSetDictation(result.finalText,options).values.actualRpe,actual);
+   assert.equal(result.scaleRisk,true);
+  }
+ });
+}
+test('effort scale comparison across segments allows equivalent conversions and a restored scale',()=>{
+ const chunk=(transcript,isFinal)=>({0:{transcript},isFinal});
+ for(const [final,risk] of [['RPE 2',true],['RPE 8',false],['RIR 2',false],['RIR 3',false]]){
+  const read=createSetRecognitionReader(opts),prefix=chunk('100 kg 8 reps',true);
+  read({resultIndex:0,results:[prefix,chunk('RIR 2',false)]});
+  read({resultIndex:1,results:[prefix,chunk('RPE 2',false)]});
+  const result=read({resultIndex:1,results:[prefix,chunk(final,true)]});
+  assert.equal(result.scaleRisk,risk,final);
+  assert.equal(result.finalText,final);
+ }
+});
+test('a single score, same scale and ambiguous hypotheses do not trigger a scale alert',()=>{
+ for(const initial of ['', 'RIR 2 or RIR 3', '100 kg 8 reps', 'RPE 8','RIR 5']){
+  const read=createSetRecognitionReader(opts);
+  const send=(transcript,isFinal)=>read({resultIndex:0,results:[{0:{transcript},isFinal}]});
+  if(initial)send(initial,false);
+  assert.equal(send('100 kg 8 reps RPE 5',true).scaleRisk,false,initial);
+ }
+});
+
+test('a scale revision can coincide with a dropped load decimal',()=>{
+ const read=createSetRecognitionReader(opts);
+ const send=(transcript,isFinal)=>read({resultIndex:0,results:[{0:{transcript},isFinal}]});
+ send('12.5 kg 8 reps RIR 2',false);
+ const result=send('125 kg 8 reps RPE 2',true);
+ assert.equal(result.decimalRisk,true);
+ assert.equal(result.scaleRisk,true);
+ assert.equal(result.finalText,'125 kg 8 reps RPE 2');
+});
+
+for(const [initial,final,options=opts] of [
+ ['100 pounds 8 reps RPE 6','100 kg 8 reps RPE 6'],
+ ['100 קילו 8 חזרות RPE 6','100 פאונד 8 חזרות RPE 6'],
+ ['100 lb 8 reps RPE 6','weight 100 reps 8 RPE 6'],
+ ['100 קילו 8 חזרות RPE 6','משקל 100 חזרות 8 RPE 6',{...opts,displayUnit:'lb'}],
+ ['12.5 lb per side 8 reps RPE 6','12.5 kg per side 8 reps RPE 6',{...opts,perSide:true}],
+ ['0.5 kg 30 seconds RPE 6','30 seconds 1 lb RPE 6',{...opts,unit:'seconds'}]
+]){
+ test('changed dictation load unit requires review · '+initial+' → '+final,()=>{
+  const first=parseSetDictation(initial,options),last=parseSetDictation(final,options);
+  assert.ok(first.ok&&last.ok);
+  assert.notEqual(first.values.weight,last.values.weight);
+  for(const repeat of [false,true]){
+   const read=createSetRecognitionReader(options);
+   const send=(transcript,isFinal)=>read({resultIndex:0,results:[{0:{transcript},isFinal}]});
+   send(initial,false);
+   if(repeat)send(final,false);
+   const result=send(final,true);
+   assert.equal(result.finalText,final);
+   assert.equal(result.unitRisk,true);
+   assert.equal(result.scaleRisk,false);
+  }
+ });
+}
+test('load unit comparison survives split results and clears on a restored unit',()=>{
+ const chunk=(transcript,isFinal)=>({0:{transcript},isFinal});
+ for(const [unit,risk] of [['kg',true],['lbs',false]]){
+  const read=createSetRecognitionReader(opts),prefix=chunk('8 reps',true);
+  read({resultIndex:0,results:[prefix,chunk('100 pounds',false)]});
+  read({resultIndex:1,results:[prefix,chunk('100',false)]});
+  read({resultIndex:1,results:[prefix,chunk('100 kg',false)]});
+  const result=read({resultIndex:1,results:[prefix,chunk('100 '+unit+' RPE 6',true)]});
+  assert.equal(result.unitRisk,risk);
+ }
+});
+test('a load unit must have been spoken before it can change the interpreted mass',()=>{
+ for(const [initial,final] of [
+  ['','100 pounds'],['weight 100','weight 100 lb'],['100 kg','100 kilos'],
+  ['100 lb or 100 kg','100 kg'],['0 kg','0 lb'],['100 lb','45.359237 kg']
+ ]){
+  const read=createSetRecognitionReader(opts);
+  const send=(transcript,isFinal)=>read({resultIndex:0,results:[{0:{transcript},isFinal}]});
+  if(initial)send(initial,false);
+  assert.equal(send(final+' 8 reps RPE 6',true).unitRisk,false,initial+' → '+final);
+ }
+});
+test('unit and scale changes are independent and only the final words reach the editor',()=>{
+ const read=createSetRecognitionReader(opts);
+ const send=(transcript,isFinal)=>read({resultIndex:0,results:[{0:{transcript},isFinal}]});
+ send('100 lb 8 reps RIR 2',false);
+ const result=send('100 kg 8 reps RPE 2',true);
+ assert.equal(result.unitRisk,true);
+ assert.equal(result.scaleRisk,true);
+ assert.equal(result.finalText,'100 kg 8 reps RPE 2');
+});
+
+test('keyboard unit correction restores the next load preview and leaves a manual next set alone',()=>{
+ const parsed=text=>parseSetDictation(text+' 8 reps RPE 6',opts).values;
+ const item={exerciseId:'bench',unit:'reps',targetRpe:8,results:Array.from({length:2},()=>({done:false,amount:8,weight:100,actualRpe:null}))};
+ const session={before:0,after:null};
+ const corrected=parsed('100 lb');
+ assert.equal(previewNextSetLoad(item,0,session,parsed('100 kg'),0).weight,105);
+ assert.ok(Math.abs(previewNextSetLoad(item,0,session,corrected,0).weight-47.62719885)<1e-6);
+ item.results[0]={...corrected,done:true};
+ const manual={...item.results[1],weight:46.375,weightSource:'manual',targetRpe:8};
+ assert.equal(automaticSetDraft(item,1,session,manual,true,0).weight,46.375);
+ assert.equal(item.targetRpe,8);
+});
+
+for(const [initial,final,perSide] of [
+ ['20 kg per side 8 reps RPE 6','20 kg 8 reps RPE 6',false],
+ ['20 קילו לכל צד 8 חזרות RPE 6','20 קילו 8 חזרות RPE 6',false],
+ ['weight 20 each side 8 reps RPE 6','weight 20 total 8 reps RPE 6',false],
+ ['40 lb total 8 reps RPE 6','40 lb 8 reps RPE 6',true],
+ ['משקל 40 כולל 8 חזרות RPE 6','משקל 40 חזרות 8 RPE 6',true],
+ ['40 קילו כולל 8 חזרות RPE 6','40 קילו לכל צד 8 חזרות RPE 6',true]
+]){
+ test('dictation must review a lost or reversed load basis · '+initial,()=>{
+  const options={...opts,perSide};
+  assert.deepEqual(parseSetDictation(initial,options),{ok:false,reason:'basis'});
+  assert.equal(parseSetDictation(final,options).ok,true);
+  const read=createSetRecognitionReader(options);
+  const send=(transcript,isFinal)=>read({resultIndex:0,results:[{0:{transcript},isFinal}]});
+  send(initial,false);
+  send(final,false);
+  const result=send(final,true);
+  assert.equal(result.finalText,final);
+  assert.equal(result.basisRisk,true);
+  assert.equal(result.unitRisk,false);
+ });
+}
+test('load basis review follows split speech and is independent of pounds and effort changes',()=>{
+ const read=createSetRecognitionReader(opts);
+ const chunk=(transcript,isFinal)=>({0:{transcript},isFinal});
+ const prefix=chunk('8 reps',true);
+ read({resultIndex:0,results:[prefix,chunk('20 lb per side',false)]});
+ read({resultIndex:1,results:[prefix,chunk('20 lb RIR 2',false)]});
+ const result=read({resultIndex:1,results:[prefix,chunk('20 kg RPE 2',true)]});
+ assert.equal(result.finalText,'20 kg RPE 2');
+ assert.equal(result.basisRisk,true);
+ assert.equal(result.unitRisk,true);
+ assert.equal(result.scaleRisk,true);
+});
+test('a matching or absent basis does not require an extra check on a new recording',()=>{
+ for(const [initial,perSide] of [['20 kg total',false],['20 קילו לכל צד',true],['20 kg',true],['8 reps total',true],['',false]]){
+  const read=createSetRecognitionReader({...opts,perSide});
+  const send=(transcript,isFinal)=>read({resultIndex:0,results:[{0:{transcript},isFinal}]});
+  if(initial)send(initial,false);
+  assert.equal(send('20 kg 8 reps RPE 6',true).basisRisk,false,initial);
+ }
+});
+
+test('only the user correction supplies a new total for the next set preview',()=>{
+ const parsed=text=>parseSetDictation(text+' 8 reps RPE 6',opts).values;
+ const item={exerciseId:'bench',unit:'reps',targetRpe:8,results:Array.from({length:2},()=>({done:false,amount:8,weight:20,actualRpe:null}))};
+ const session={before:0,after:null};
+ const unqualified=parsed('20 kg'),corrected=parsed('40 kg total');
+ assert.equal(unqualified.weight,20);
+ assert.equal(previewNextSetLoad(item,0,session,unqualified,0).weight,21);
+ assert.equal(previewNextSetLoad(item,0,session,corrected,0).weight,42);
+ item.results[0]={...corrected,done:true};
+ const manual={...item.results[1],weight:37.125,weightSource:'manual',targetRpe:8};
+ assert.equal(automaticSetDraft(item,1,session,manual,true,0).weight,37.125);
+ assert.equal(item.targetRpe,8);
+});
+
+for(const [initial,final,amount,unit='seconds'] of [
+ ['0 kg 2 seconds RPE 6','0 kg 2 minutes RPE 6',120],
+ ['0 קילו 2 דקות RPE 6','0 קילו 2 שניות RPE 6',2],
+ ['0 kg two minutes','0 kg two seconds RPE 6',2],
+ ['0 קילו ל־2 שניות','0 קילו ל־2 דקות RPE 6',120],
+ ['60 sec','0 kg 60 min RPE 6',60,'minutes'],
+ ['0 kg 2.05 minutes RPE 6','0 kg 2 seconds RPE 6',2],
+ ['0 kg 20 seconds RIR 2','0 kg 20 minutes RPE 2',1200]
+]){
+ test('changed duration unit needs review · '+initial,()=>{
+  const options={...opts,unit},read=createSetRecognitionReader(options);
+  const send=(transcript,isFinal)=>read({resultIndex:0,results:[{0:{transcript},isFinal}]});
+  send(initial,false);
+  send(final,false);
+  const result=send(final,true);
+  assert.equal(result.finalText,final);
+  assert.equal(parseSetDictation(result.finalText,options).values.amount,amount);
+  assert.equal(result.unitRisk,false);
+  assert.equal(result.scaleRisk,initial.includes('RIR'));
+  assert.equal(result.durationRisk,true);
+ });
+}
+
+test('split timed report keeps duration evidence across an incomplete revision and clears on recovery',()=>{
+ const read=createSetRecognitionReader({...opts,unit:'seconds'});
+ const prefix={0:{transcript:'0 kg'},isFinal:true};
+ const send=(transcript,isFinal=false)=>read({resultIndex:1,results:[prefix,{0:{transcript},isFinal}]});
+ read({resultIndex:0,results:[prefix,{0:{transcript:'2 minutes'},isFinal:false}]});
+ send('2');
+ assert.equal(send('2 seconds RPE 7').durationRisk,true);
+ assert.equal(send('120 seconds RPE 7',true).durationRisk,false);
+});
+
+test('equivalent times, ordinary extensions and unrelated counts do not add a duration check',()=>{
+ for(const [initial,final,unit='seconds'] of [
+  ['2 minutes','120 seconds'],['123 seconds','2.05 minutes'],['90 שניות','דקה וחצי'],
+  ['1 minute','1 minute and 30 seconds'],['2 minutes','3 minutes'],
+  ['2 seconds 4 minutes','2 minutes'],['','2 minutes'],['2 seconds','2 reps','reps']
+ ]){
+  const read=createSetRecognitionReader({...opts,unit});
+  const send=(phrase,isFinal)=>read({resultIndex:0,results:[{0:{transcript:'0 kg '+phrase+' RPE 6'},isFinal}]});
+  if(initial)send(initial,false);
+  assert.equal(send(final,true).durationRisk,false,initial+' → '+final);
+ }
+});
+
+for(const [initial,final] of [
+ ['100 kg 8 reps target RPE 8','100 kg 8 reps RPE 8'],
+ ['100 kg 8 reps target RPE8','100 kg 8 reps RPE8'],
+ ['100 קילו 8 חזרות יעד RIR2','100 קילו 8 חזרות RIR2'],
+ ['100 קילו 8 חזרות RPE יעד 8','100 קילו 8 חזרות RPE 8'],
+ ['100 kg 8 reps R.I.R. target of two','100 kg 8 reps RIR 2'],
+ ['100 קילו 8 חזרות יעד ה־RIR שלי 2','100 קילו 8 חזרות RIR 2'],
+ ['planned R P E of eight','100 kg 8 reps RPE 8'],
+ ['100 קילו 8 חזרות ביעד אר פי אי שמונה','100 קילו 8 חזרות RPE 8'],
+ ['100 קילו 8 חזרות מאמץ מתוכנן 8 מתוך 10','100 קילו 8 חזרות מאמץ 8 מתוך 10'],
+ ['100 kg 8 reps goal effort 8 out of 10','100 kg 8 reps effort 8 out of 10']
+]){
+ test('dropping an explicit effort target requires actual-effort review · '+initial,()=>{
+  const read=createSetRecognitionReader(opts);
+  const send=(transcript,isFinal)=>read({resultIndex:0,results:[{0:{transcript},isFinal}]});
+  assert.equal(parseSetDictation(initial,opts).ok,false);
+  send(initial,false);
+  send(final,false);
+  const result=send(final,true);
+  assert.equal(result.finalText,final);
+  assert.equal(parseSetDictation(result.finalText,opts).values.actualRpe,8);
+  assert.equal(result.targetRisk,true);
+ });
+}
+test('a split target is remembered across revisions alongside a scale warning',()=>{
+ const read=createSetRecognitionReader(opts);
+ const prefix={0:{transcript:'100 kg 8 reps'},isFinal:true};
+ const segment=transcript=>({0:{transcript},isFinal:false});
+ read({resultIndex:0,results:[prefix,segment('target'),segment('RIR 2')]});
+ const result=read({resultIndex:1,results:[prefix,{0:{transcript:'RPE 2'},isFinal:true}]});
+ assert.equal(result.targetRisk,true);
+ assert.equal(result.scaleRisk,true);
+ assert.equal(result.finalText,'RPE 2');
+});
+test('a new recording, actual effort and unrelated goals need no target check',()=>{
+ for(const initial of ['','100 kg 8 reps actual RPE 8','בפועל ה־RPE שלי 8','target weight 100 kg 8 reps RPE 8',
+  'יעד 8 חזרות עם 100 קילו RPE 6','retarget RPE','100 kg 8 reps RPE 8','target reps 8']){
+  const read=createSetRecognitionReader(opts);
+  const send=(transcript,isFinal)=>read({resultIndex:0,results:[{0:{transcript},isFinal}]});
+  if(initial)send(initial,false);
+  assert.equal(send('100 kg 8 reps RPE 8',true).targetRisk,false,initial);
+ }
+});
+test('correcting dictated effort changes the preview without replacing the manual next weight',()=>{
+ const item={exerciseId:'bench',unit:'reps',targetRpe:8,results:Array.from({length:2},()=>({done:false,amount:8,weight:100,actualRpe:null}))};
+ const session={before:0,after:null};
+ const uncorrected=parseSetDictation('100 kg 8 reps RPE 8',opts).values;
+ const actual=parseSetDictation('100 kg 8 reps actual RPE 6',opts).values;
+ assert.equal(previewNextSetLoad(item,0,session,uncorrected,0).weight,100);
+ assert.equal(previewNextSetLoad(item,0,session,actual,0).weight,105);
+ item.results[0]={...actual,done:true};
+ const manual={...item.results[1],weight:103.125,weightSource:'manual',targetRpe:8};
+ assert.equal(automaticSetDraft(item,1,session,manual,true,0).weight,103.125);
+ assert.equal(item.targetRpe,8);
+});
+
+for(const [initial,final] of [
+ ['100 kg 8 reps pain 6','100 kg 8 reps RPE 6'],
+ ['100 קילו 8 חזרות כאב שש','100 קילו 8 חזרות RPE 6'],
+ ['pain level: six out of ten 100 kg 8 reps RPE 8','100 kg 8 reps RPE 8'],
+ ['100 קילו 8 חזרות וכאב 3 מתוך 10 RIR 2','100 קילו 8 חזרות RIR 2'],
+ ['my pain was 6','100 kg 8 reps RPE 6'],
+ ['הכאב שלי היה שש','100 קילו 8 חזרות RPE 6'],
+ ['pain score of 0.5','100 kg 8 reps RPE 6'],
+ ['כאב אפס ואז כאב 4','100 קילו 8 חזרות RPE 6'],
+]){
+ test('a revised pain report requires manual entry: '+initial,()=>{
+  const read=createSetRecognitionReader(opts);
+  const send=(transcript,isFinal)=>read({resultIndex:0,results:[{0:{transcript},isFinal}]});
+  assert.equal(parseSetDictation(initial,opts).ok,false);
+  send(initial,false);
+  send(final,false);
+  const result=send(final,true);
+  assert.equal(result.finalText,final);
+  assert.equal(parseSetDictation(final,opts).ok,true);
+  assert.equal(result.painRisk,true);
+ });
+}
+test('a pain label and score can span results without becoming a set value',()=>{
+ const read=createSetRecognitionReader(opts);
+ const prefix={0:{transcript:'100 kg 8 reps'},isFinal:true};
+ const segment=transcript=>({0:{transcript},isFinal:false});
+ read({resultIndex:0,results:[prefix,segment('pain'),segment('six')]});
+ const result=read({resultIndex:1,results:[prefix,{0:{transcript:'RPE 6'},isFinal:true}]});
+ assert.equal(result.painRisk,true);
+ assert.equal(result.finalText,'RPE 6');
+ assert.deepEqual(parseSetDictation('100 kg 8 reps '+result.finalText,opts).values,{weight:100,amount:8,actualRpe:6});
+});
+test('a clean recording, zero pain, negation and unrelated words do not block a set',()=>{
+ for(const initial of ['','100 kg 8 reps RPE 6','pain 0/10','כאב אפס','no pain 8 reps','ללא כאב 8 חזרות','אין כאב שש חזרות','Spain 6','כאב ראש','painter 6']){
+  const read=createSetRecognitionReader(opts);
+  const send=(transcript,isFinal)=>read({resultIndex:0,results:[{0:{transcript},isFinal}]});
+  if(initial)send(initial,false);
+  assert.equal(send('100 kg 8 reps RPE 6',true).painRisk,false,initial);
  }
 });

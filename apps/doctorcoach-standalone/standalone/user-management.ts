@@ -7,13 +7,19 @@ export type ManagedRole='trainee'|'coach'|'physician'|'dietitian';
 export type ManagedUser={user_id:string;role:ManagedRole|null;approval:'pending'|'approved'|'legacy';status:'active'|'inactive';coach_id:string|null;coach_name:string|null;guidance_mode:GuidanceMode|null;independent_eligible?:number;version:number;joined_at:number;email:string;display_name:string;secretary:number;owner:number;can_edit?:boolean};
 type Change={guidanceMode?:GuidanceMode|null;userId:string;version:number;role:ManagedRole;approval:'pending'|'approved';status:'active'|'inactive';coachId:string|null;confirmed:true;operationId:string};
 const roles=['trainee','coach','physician','dietitian'];
-const fields=`u.user_id,u.guidance_mode,u.role,u.approval,u.status,u.coach_id,u.version,u.joined_at,(SELECT display_name FROM dc_identity_details WHERE principal_id=u.coach_id) AS coach_name,d.email,COALESCE((SELECT NULLIF(name,'') FROM care_profiles WHERE user_id=u.user_id),d.display_name) AS display_name,EXISTS(SELECT 1 FROM dc_management_grants g WHERE g.user_id=u.user_id AND g.permission='secretary') AS secretary,EXISTS(SELECT 1 FROM dc_management_grants g WHERE g.user_id=u.user_id AND g.permission='owner') AS owner`;
+const displayName=`COALESCE((SELECT NULLIF(name,'') FROM care_profiles WHERE user_id=u.user_id),d.display_name)`;
+const fields=`u.user_id,u.guidance_mode,u.role,u.approval,u.status,u.coach_id,u.version,u.joined_at,(SELECT display_name FROM dc_identity_details WHERE principal_id=u.coach_id) AS coach_name,d.email,${displayName} AS display_name,EXISTS(SELECT 1 FROM dc_management_grants g WHERE g.user_id=u.user_id AND g.permission='secretary') AS secretary,EXISTS(SELECT 1 FROM dc_management_grants g WHERE g.user_id=u.user_id AND g.permission='owner') AS owner`;
 const base='dc_managed_users u JOIN dc_identity_details d ON d.principal_id=u.user_id';
 const denied=()=>new TrainingError('Management permission required / נדרשת הרשאת ניהול',403);
 const conflict=()=>new TrainingError('Record changed. Reload and review / הנתונים השתנו, יש לרענן ולאשר מחדש',409);
 function record(value:unknown){if(!value||typeof value!=='object'||Array.isArray(value))throw new TrainingError('Invalid request',400);return value as Record<string,unknown>;}
 function identifier(value:unknown){if(typeof value!=='string'||!value||value.length>200||/[\x00-\x20]/.test(value))throw new TrainingError('Invalid identifier',400);return value;}
-function common(value:unknown,allowed:string[]){const p=record(value);if(Object.keys(p).some(k=>!allowed.includes(k))||p.confirmed!==true||!Number.isSafeInteger(p.version)||Number(p.version)<0||typeof p.operationId!=='string'||!/^[a-f0-9-]{36}$/i.test(p.operationId))throw new TrainingError('Confirmation and version required',400);return {p,userId:identifier(p.userId),version:Number(p.version),operationId:p.operationId};}
+function common(user:StaffIdentity,value:unknown,allowed:string[]){
+ // Older clients omit the viewer. A supplied viewer can veto a stale form,
+ // never authorize one. The session and write-time grant still decide access.
+ const {expectedViewerId,...p}=record(value);
+ if(expectedViewerId!==undefined&&expectedViewerId!==user.userId)throw denied();
+ if(Object.keys(p).some(k=>!allowed.includes(k))||p.confirmed!==true||!Number.isSafeInteger(p.version)||Number(p.version)<0||typeof p.operationId!=='string'||!/^[a-f0-9-]{36}$/i.test(p.operationId))throw new TrainingError('Confirmation and version required',400);return {p,userId:identifier(p.userId),version:Number(p.version),operationId:p.operationId};}
 export function userManagement(db:D1Database,config:ProgramAuthorConfig={}){
  const at=()=>Date.now();
  const get=(id:string)=>db.prepare(`SELECT ${fields} FROM ${base} WHERE u.user_id=?`).bind(id).first<ManagedUser>();
@@ -28,13 +34,13 @@ export function userManagement(db:D1Database,config:ProgramAuthorConfig={}){
  async function list(user:StaffIdentity,options:Record<string,unknown>={}){const grant=await admin(user);const search=typeof options.search==='string'?options.search.trim():'';const filter=String(options.filter??'all');const page=Number(options.page??0);if(search.length>100||!Number.isInteger(page)||page<0||page>100000||!['all','pending','inactive',...roles].includes(filter))throw new TrainingError('Invalid list filter',400);
   const where=filter==='pending'?"u.approval='pending'":filter==='inactive'?"u.status='inactive'":roles.includes(filter)?'u.role=?':'1=1';
   const q='%'+search.replace(/[\\%_]/g,'\\$&')+'%',args=[...(roles.includes(filter)?[filter]:[]),q,q];
-  const condition=`${where} AND (d.display_name LIKE ? ESCAPE '\\' OR d.email LIKE ? ESCAPE '\\')`;
+  const condition=`${where} AND (${displayName} LIKE ? ESCAPE '\\' OR d.email LIKE ? ESCAPE '\\')`;
   const personal=staffPersonalManagementGuard(config);
   const rows=await db.prepare(`SELECT ${fields},CASE WHEN (SELECT self_until FROM training_access WHERE user_id=u.user_id)>? OR ${personal.sql} THEN 1 ELSE 0 END AS independent_eligible FROM ${base} WHERE ${condition} ORDER BY u.joined_at DESC,u.user_id LIMIT 51 OFFSET ?`).bind(new Date().toISOString(),...personal.args,...args,page*50).all<ManagedUser>();
   const coaches=await db.prepare(`SELECT u.user_id,d.display_name FROM ${base} JOIN dc_identity_principals p ON p.id=u.user_id WHERE u.role='coach' AND u.approval='approved' AND u.status='active' AND p.state='active' ORDER BY d.display_name,u.user_id LIMIT 1001`).all<{user_id:string;display_name:string}>();
   await admin(user);return {users:rows.results.slice(0,50).map(row=>({...row,can_edit:!row.owner&&row.user_id!==user.userId})),hasMore:rows.results.length>50,coaches:coaches.results.slice(0,1000),coachesTruncated:coaches.results.length>1000,permission:grant,viewerId:user.userId};
  }
- async function update(user:StaffIdentity,value:unknown){try{await admin(user);const {p,userId,version,operationId}=common(value,['userId','version','role','approval','status','coachId','guidanceMode','confirmed','operationId']);if(typeof p.role!=='string'||!roles.includes(p.role)||typeof p.approval!=='string'||!['pending','approved'].includes(p.approval)||typeof p.status!=='string'||!['active','inactive'].includes(p.status)||(p.coachId!==null&&typeof p.coachId!=='string'))throw new TrainingError('Invalid assignment',400);
+ async function update(user:StaffIdentity,value:unknown){try{await admin(user);const {p,userId,version,operationId}=common(user,value,['userId','version','role','approval','status','coachId','guidanceMode','confirmed','operationId']);if(typeof p.role!=='string'||!roles.includes(p.role)||typeof p.approval!=='string'||!['pending','approved'].includes(p.approval)||typeof p.status!=='string'||!['active','inactive'].includes(p.status)||(p.coachId!==null&&typeof p.coachId!=='string'))throw new TrainingError('Invalid assignment',400);
   const change:Change={userId,version,operationId,role:p.role as ManagedRole,approval:p.approval as Change['approval'],status:p.status as Change['status'],coachId:p.coachId===null?null:identifier(p.coachId),confirmed:true};
   if(change.coachId&&(change.role!=='trainee'||change.approval!=='approved'||change.status!=='active'||change.coachId===userId))throw new TrainingError('Invalid coach assignment',400);
   if(p.guidanceMode!==undefined){if(p.guidanceMode!==null&&(typeof p.guidanceMode!=='string'||!['coached','independent','awaiting_assignment'].includes(p.guidanceMode)))throw new TrainingError('Invalid guidance mode',400);change.guidanceMode=p.guidanceMode as GuidanceMode|null;}
@@ -68,13 +74,21 @@ export function userManagement(db:D1Database,config:ProgramAuthorConfig={}){
   statements.push(db.prepare(`INSERT INTO dc_management_audit(operation_id,actor_id,target_id,action,before_json,after_json,request_json,created_at,result) SELECT ?,?,?,'user_update',?,?,?,?,'success' WHERE ${operationGate}`).bind(operationId,user.userId,userId,JSON.stringify(previous),JSON.stringify(next),request,at(),...opArgs));
   await db.batch(statements);if(!await retry(user,operationId,request))throw conflict();return {saved:true};
  }catch(e){await failure(user);throw e;}}
- async function grant(user:StaffIdentity,value:unknown){try{await admin(user,true);const {p,userId,version,operationId}=common(value,['userId','version','operationId','confirmed','secretary']);if(typeof p.secretary!=='boolean')throw new TrainingError('Invalid permission',400);const request=JSON.stringify({userId,version,operationId,secretary:p.secretary});if(await retry(user,operationId,request))return {saved:true};const target=await protect(user,userId);if(target.version!==version||target.status!=='active'||target.approval==='pending')throw conflict();const writeId=crypto.randomUUID(),g=gate(user,true),guard='EXISTS(SELECT 1 FROM dc_managed_users WHERE user_id=? AND last_operation_id=?)',args=[userId,writeId];const before=!!target.secretary;
+ async function grant(user:StaffIdentity,value:unknown){try{await admin(user,true);const {p,userId,version,operationId}=common(user,value,['userId','version','operationId','confirmed','secretary']);if(typeof p.secretary!=='boolean')throw new TrainingError('Invalid permission',400);const request=JSON.stringify({userId,version,operationId,secretary:p.secretary});if(await retry(user,operationId,request))return {saved:true};const target=await protect(user,userId);if(target.version!==version||target.status!=='active'||target.approval==='pending')throw conflict();const writeId=crypto.randomUUID(),g=gate(user,true),guard='EXISTS(SELECT 1 FROM dc_managed_users WHERE user_id=? AND last_operation_id=?)',args=[userId,writeId];const before=!!target.secretary;
   await db.batch([
    db.prepare(`UPDATE dc_managed_users SET version=version+1,last_operation_id=? WHERE user_id=? AND version=? AND status='active' AND approval<>'pending' AND ${g.sql} AND NOT EXISTS(SELECT 1 FROM dc_management_grants WHERE user_id=? AND permission='owner')`).bind(writeId,userId,version,...g.args,userId),
    ...(p.secretary?[db.prepare(`INSERT INTO dc_management_grants(user_id,permission,granted_by,granted_at) SELECT ?,'secretary',?,? WHERE ${guard} ON CONFLICT(user_id) DO NOTHING`).bind(userId,user.userId,at(),...args)]:[db.prepare(`DELETE FROM dc_management_grants WHERE user_id=? AND permission='secretary' AND ${guard}`).bind(userId,...args)]),
    db.prepare(`INSERT INTO dc_management_audit(operation_id,actor_id,target_id,action,before_json,after_json,request_json,created_at,result) SELECT ?,?,?,?,?,?,?,?,'success' WHERE ${guard}`).bind(operationId,user.userId,userId,p.secretary?'secretary_grant':'secretary_revoke',JSON.stringify({secretary:before}),JSON.stringify({secretary:p.secretary}),request,at(),...args),
   ]);if(!await retry(user,operationId,request))throw conflict();return {saved:true};
  }catch(e){await failure(user);throw e;}}
- async function history(user:StaffIdentity,id:string,page=0){await admin(user);identifier(id);if(!Number.isInteger(page)||page<0||page>100000)throw new TrainingError('Invalid page',400);const rows=await db.prepare('SELECT operation_id,actor_id,target_id,action,before_json,after_json,created_at,result FROM dc_management_audit WHERE target_id=? ORDER BY created_at DESC,operation_id LIMIT 51 OFFSET ?').bind(id,page*50).all();await admin(user);return {events:rows.results.slice(0,50),hasMore:rows.results.length>50};}
- return {get,assertActive,permission,list,update,grant,history};
+ async function read(user:StaffIdentity,action:'search'|'history',value:unknown){
+  const p=record(value);
+  // Search may be the first directory request. History always follows a list.
+  if((action==='history'||p.expectedViewerId!==undefined)&&p.expectedViewerId!==user.userId)throw denied();
+  if(action==='history')return history(user,identifier(p.userId),Number(p.page??0));
+  if(typeof p.search!=='string'||!p.search.trim())throw new TrainingError('Search term required',400);
+  return list(user,p);
+ }
+ async function history(user:StaffIdentity,id:string,page=0){await admin(user);identifier(id);if(!Number.isInteger(page)||page<0||page>100000)throw new TrainingError('Invalid page',400);const rows=await db.prepare('SELECT operation_id,actor_id,target_id,action,before_json,after_json,created_at,result FROM dc_management_audit WHERE target_id=? ORDER BY created_at DESC,operation_id LIMIT 51 OFFSET ?').bind(id,page*50).all();await admin(user);return {viewerId:user.userId,events:rows.results.slice(0,50),hasMore:rows.results.length>50};}
+ return {get,assertActive,permission,list,update,grant,history,read};
 }

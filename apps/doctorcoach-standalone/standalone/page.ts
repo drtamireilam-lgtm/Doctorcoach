@@ -11,6 +11,18 @@ const sessionNotifier=`function notifySessionChange(signal){
   }
  }`;
 
+const abortableRead=`async function untilAbort(signal,read){
+  if(!signal)return read();
+  if(signal.aborted)throw Error();
+  let cancel;
+  const cancelled=new Promise((_,reject)=>{
+   cancel=()=>reject(Error());
+   signal.addEventListener('abort',cancel,{once:true});
+  });
+  try{return await Promise.race([read(),cancelled]);}
+  finally{signal.removeEventListener('abort',cancel);}
+ }`;
+
 // Web Locks access can differ across tabs. Use the same short-lived
 // IndexedDB lease in both paths. No account data or credentials are stored.
 const cookieLock=`function changeLease(db,owner){
@@ -91,26 +103,36 @@ const cookieLock=`function changeLease(db,owner){
   try{return await run(release);}finally{await release();}
  }
  async function withCookieLock(run,busy){
-  let entered=false;
+  let entered=false,expired=false,timer;
   try{
    const locks=globalThis.navigator?.locks;
    if(!locks?.request)return withLease(run,busy);
-   return await locks.request('dc-auth-cookies-v1',{ifAvailable:true},lock=>{
+   // ifAvailable avoids queueing behind another tab, but delivery of the
+   // callback can still stall. Bound only entry, never a started cookie write.
+   const deadline=new Promise((_,reject)=>{
+    timer=setTimeout(()=>{expired=true;reject(Error());},2500);
+   });
+   const request=locks.request('dc-auth-cookies-v1',{ifAvailable:true},lock=>{
+    if(expired)return;
     entered=true;
+    clearTimeout(timer);
     return lock?withLease(run,busy,true):busy();
    });
+   return await Promise.race([request,deadline]);
   }catch(error){
+   if(expired)return busy('timeout');
    // Some privacy settings expose the API but deny access. Never replay a write.
    if(!entered&&error.name==='SecurityError')return withLease(run,busy);
    throw error;
-  }
+  }finally{clearTimeout(timer);}
  }`;
 
 // The navigation never sets a session. Drop the grant from history before
 // issuing the same-origin request, with no external assets or referrers.
 export function oauthCompletion(context:string,target:string,english:boolean){
  const nonce=crypto.randomUUID(),lang=english?'en':'he';
- const failure='/auth/signin?lang='+lang+'&return_to='+encodeURIComponent(target)+'&oauth_error=failed';
+ const signIn='/auth/signin?lang='+lang+'&return_to='+encodeURIComponent(target);
+ const failure=signIn+'&oauth_error=failed';
  const html=`<!doctype html><html lang="${lang}" dir="${english?'ltr':'rtl'}"><head><meta charset="utf-8">
  <meta name="viewport" content="width=device-width, initial-scale=1">
  <title>DoctorCoach</title></head><body>
@@ -119,12 +141,24 @@ export function oauthCompletion(context:string,target:string,english:boolean){
  <script nonce="${nonce}">
  ${sessionNotifier}
  ${cookieLock}
+ ${abortableRead}
+ // A restored callback must never exchange an old grant or open a
+ // different session. Leave newer email and provider markers alone.
+ let retired=false;
+ const controller=new AbortController();
+ globalThis.addEventListener?.('pagehide',()=>{
+  retired=true;
+  controller.abort();
+ });
+ globalThis.addEventListener?.('pageshow',event=>{
+  if(event.persisted&&retired)location.replace(location.origin+${JSON.stringify(signIn+'&fresh=1&entry=1')});
+ });
  (async()=>{
   const context=${JSON.stringify(context)};
   const code=new URLSearchParams(location.search).get('code');
   history.replaceState(null,'',location.pathname);
   await withCookieLock(async release=>{
-   const controller=new AbortController();
+   if(retired)return;
    const timer=setTimeout(()=>controller.abort(),30000);
    try{
     const response=await fetch('/auth/oauth/complete',{
@@ -132,16 +166,19 @@ export function oauthCompletion(context:string,target:string,english:boolean){
      headers:{'Content-Type':'application/json'},body:JSON.stringify({context,code}),signal:controller.signal
     });
     if(!response.ok)throw Error();
-    const {destination}=await response.json();
+    // Hold the cookie lock through headers, then stop waiting even if
+    // the body reader ignores abort. Never navigate on a late result.
+    const {destination}=await untilAbort(controller.signal,()=>response.json());
+    if(controller.signal.aborted)throw Error();
     if(typeof destination!=='string'||!destination.startsWith('/')||
        new URL(destination,location.origin).origin!==location.origin)throw Error();
     try{sessionStorage.removeItem('${oauthLanguageKey}');}catch{/* Optional preference. */}
     notifySessionChange('${sessionChangedSignal}');
     await release?.();
-    location.replace(location.origin+destination);
+    if(!retired)location.replace(location.origin+destination);
    }finally{clearTimeout(timer);}
   },()=>{throw Error();});
- })().catch(()=>location.replace(location.origin+${JSON.stringify(failure)}));
+ })().catch(()=>{if(!retired)location.replace(location.origin+${JSON.stringify(failure)});});
  </script></body></html>`;
  return new Response(html,{headers:{
   'Content-Type':'text/html;charset=utf-8','Cache-Control':'no-store','Referrer-Policy':'no-referrer',
@@ -152,15 +189,19 @@ export function oauthCompletion(context:string,target:string,english:boolean){
 
 export function authPage({signout,returnTo,english,isolatedStaging=false,logoutContext=''}:{signout:boolean;logoutContext?:string;returnTo:string;english:boolean;isolatedStaging?:boolean}){
  const nonce=crypto.randomUUID(),lang=english?'en':'he';
- const oauthLabels=english?{google:'Continue with Google',apple:'Continue with Apple',or:'Or sign in by email',checking:'Checking sign-in options…',pending:'Awaiting provider setup',unknown:'Availability unknown',discoveryFailed:'Could not check Google and Apple availability. Use an email code or reload to check again.',ready:'Choose an available sign-in option, or use an email code.',failed:'Social sign-in could not be completed. Try again or use an email code.',cancelled:'Sign-in was canceled. You can try again or use an email code.'}:{google:'המשך עם Google',apple:'המשך עם Apple',or:'או כניסה בקוד לדוא״ל',checking:'בודקים אפשרויות כניסה…',pending:'ממתין להגדרת הספק',unknown:'הזמינות אינה ידועה',discoveryFailed:'לא ניתן לבדוק את הזמינות של Google ו־Apple. אפשר להיכנס עם קוד במייל או לרענן לבדיקה חוזרת.',ready:'בחרו אפשרות כניסה זמינה, או היכנסו עם קוד לדוא״ל.',failed:'הכניסה דרך הספק לא הושלמה. נסו שוב או היכנסו עם קוד לדוא״ל.',cancelled:'הכניסה בוטלה. אפשר לנסות שוב או להיכנס עם קוד לדוא״ל.'};
+ const oauthLabels=english?{google:'Continue with Google',apple:'Continue with Apple',or:'Or sign in by email',checking:'Checking sign-in options…',pending:'Awaiting provider setup',unknown:'Availability unknown',discoveryFailed:'Could not check Google and Apple availability. Try again or use an email code.',ready:'Choose an available sign-in option, or use an email code.',failed:'Social sign-in could not be completed. Try again or use an email code.',cancelled:'Sign-in was canceled. You can try again or use an email code.'}:{google:'המשך עם Google',apple:'המשך עם Apple',or:'או כניסה בקוד לדוא״ל',checking:'בודקים אפשרויות כניסה…',pending:'ממתין להגדרת הספק',unknown:'הזמינות אינה ידועה',discoveryFailed:'לא ניתן לבדוק את הזמינות של Google ו־Apple. נסו שוב או היכנסו עם קוד במייל.',ready:'בחרו אפשרות כניסה זמינה, או היכנסו עם קוד לדוא״ל.',failed:'הכניסה דרך הספק לא הושלמה. נסו שוב או היכנסו עם קוד לדוא״ל.',cancelled:'הכניסה בוטלה. אפשר לנסות שוב או להיכנס עם קוד לדוא״ל.'};
  const labels=english?{
  title:signout?'Sign out':'Welcome to DoctorCoach',intro:'Choose an available sign-in option or a code sent to your email. Connect an existing account after sign-in.',
  email:'Email address',send:'Continue with Email',code:'Code from your email',verify:'Continue',logout:'Sign out',cancel:'Back to DoctorCoach',
+ linkUnknown:'Account connection was not confirmed. Check its status without submitting again.',
+ checkLink:'Check account connection',
  registrationUnknown:'Registration was not confirmed. Check its status without submitting again.',
  checkRegistration:'Check registration status',
+ denied:'Access denied. Return to sign-in to use a different account.',
  registrationMismatch:'Your sign-in session changed. Sign in with the original account to check registration.',
  codeChanged:'The code request changed or expired. Check your sign-in status before entering a code again. This will not send another email.',
  registrationChanged:'Your sign-in session changed. No account was created by this request. Sign in again with your original email.',
+ lockTimeout:'The browser did not respond. No request was sent. Please try again.',
  authStorage:'Could not check browser storage. Sign-in or sign-out did not start. Check available space and try again.',
  logoutStorage:'Could not check browser storage. You may still be signed in. Try again or sign out on the server.',
  otherSession:'This browser is signed in with another email address. Check your address here and request a code.',
@@ -173,6 +214,7 @@ export function authPage({signout,returnTo,english,isolatedStaging=false,logoutC
  logoutInterrupted:'Sign-out was not confirmed. Your account may still be open. Check your connection and try signing out again.',
  mismatch:'The signed-in account changed. Go back to sign-in to use your email.',
  check:'Check sign-in status',interrupted:'No confirmation received. Check sign-in status before trying again. This will not send another code.',
+ noActiveCode:'No active code found for this email. Wait before requesting another code.',
  pending:'A code is pending. Enter the latest code from your email.',noCode:'No active code found for this email. You can request a new one.',
  sent:'A code was sent. Check your inbox and spam folder.',failed:'The action could not be completed. Please try again.',
  invalid:'The code is incorrect, expired or already used. Try again or request a new code.',limited:'Too many attempts. Wait before requesting another code.',unavailable:'The sign-in service is temporarily unavailable. Please try again shortly.',session:'Your session expired. Sign in again to continue.',
@@ -184,11 +226,15 @@ export function authPage({signout,returnTo,english,isolatedStaging=false,logoutC
  }:{
  title:signout?'יציאה מהחשבון':'ברוכים הבאים ל־DoctorCoach',intro:'בחרו אפשרות כניסה זמינה או קוד שנשלח למייל. אחרי הכניסה אפשר לחבר את החשבון הקיים שלכם.',
  email:'כתובת אימייל',send:'המשך עם דוא"ל',code:'הקוד שקיבלתם במייל',verify:'המשך',logout:'יציאה מהחשבון',cancel:'חזרה ל־DoctorCoach',
+ linkUnknown:'לא התקבל אישור לחיבור החשבונות. אפשר לבדוק את המצב בלי לשלוח את הבקשה שוב.',
+ checkLink:'בדיקת מצב החיבור',
  registrationUnknown:'לא התקבל אישור הרשמה. אפשר לבדוק את המצב בלי לשלוח את הבקשה שוב.',
  checkRegistration:'בדיקת מצב ההרשמה',
+ denied:'הגישה נדחתה. חזרו למסך הכניסה כדי להשתמש בחשבון אחר.',
  registrationMismatch:'ההתחברות השתנתה. כדי לבדוק את מצב ההרשמה יש להיכנס עם החשבון המקורי.',
  codeChanged:'בקשת הקוד השתנתה או פגה. בדקו את מצב הכניסה לפני הזנת קוד נוסף. הבדיקה לא תשלח מייל חדש.',
  registrationChanged:'ההתחברות השתנתה. הבקשה לא יצרה חשבון. היכנסו שוב עם כתובת המייל המקורית.',
+ lockTimeout:'הדפדפן לא הגיב. הבקשה לא נשלחה. נסו שוב.',
  authStorage:'לא ניתן לבדוק את האחסון בדפדפן. הכניסה או היציאה לא התחילה. בדקו שיש מקום פנוי ונסו שוב.',
  logoutStorage:'לא ניתן לבדוק את האחסון בדפדפן. ייתכן שהחשבון עדיין מחובר. אפשר לנסות שוב או לצאת דרך השרת.',
  otherSession:'החשבון המחובר משויך לכתובת אחרת. בדקו את הכתובת כאן ובקשו קוד.',
@@ -201,6 +247,7 @@ export function authPage({signout,returnTo,english,isolatedStaging=false,logoutC
  logoutInterrupted:'לא התקבל אישור יציאה. ייתכן שהחשבון עדיין מחובר. בדקו את החיבור ונסו לצאת שוב.',
  mismatch:'החשבון המחובר השתנה. חזרו למסך הכניסה כדי להזין את כתובת המייל שלכם.',
  check:'בדיקת מצב הכניסה',interrupted:'לא התקבל אישור. בדקו את מצב הכניסה לפני ניסיון נוסף. הבדיקה לא תשלח קוד חדש.',
+ noActiveCode:'לא נמצא קוד פעיל לכתובת הזאת. המתינו לפני בקשת קוד נוסף.',
  pending:'יש קוד פעיל. הזינו את הקוד האחרון שקיבלתם במייל.',noCode:'לא נמצא קוד פעיל לכתובת הזאת. אפשר לבקש קוד חדש.',
  sent:'הקוד נשלח. בדקו את תיבת הדואר וגם את תיקיית הספאם.',failed:'הפעולה לא הושלמה. נסו שוב.',
  invalid:'הקוד שגוי, פג תוקף או כבר נוצל. נסו שוב או בקשו קוד חדש.',limited:'בוצעו יותר מדי ניסיונות. המתינו לפני בקשת קוד נוסף.',unavailable:'שירות הכניסה אינו זמין כרגע. נסו שוב בעוד זמן קצר.',session:'תוקף הכניסה הסתיים. היכנסו שוב כדי להמשיך.',
@@ -223,26 +270,77 @@ export function authPage({signout,returnTo,english,isolatedStaging=false,logoutC
  <button id="server-logout" hidden type="button" class="secondary" aria-describedby="message">${english?'Sign out on the server':'יציאה דרך השרת'}</button>`:`
  <button id="retry-signin" hidden type="button" class="secondary" aria-describedby="message">${english?'Could not check sign-in. Try again':'בדיקת הכניסה נכשלה. נסו שוב'}</button>
  <button id="return-signin" hidden type="button" class="secondary" aria-describedby="message">${english?'Back to sign-in':'חזרה לכניסה'}</button>
- <p id="intro">${labels.intro}</p><section id="social-signin" aria-label="${english?'Google and Apple sign-in':'כניסה באמצעות Google ו־Apple'}"><button type="button" id="oauth-google" class="secondary" disabled aria-describedby="oauth-google-state">${oauthLabels.google}</button><small id="oauth-google-state">${oauthLabels.checking}</small><button type="button" id="oauth-apple" class="secondary" disabled aria-describedby="oauth-apple-state">${oauthLabels.apple}</button><small id="oauth-apple-state">${oauthLabels.checking}</small><p id="oauth-status" role="status" aria-live="polite"></p><p>${oauthLabels.or}</p></section>
- <form id="email-form"><label>${labels.email}<input name="email" type="email" autocomplete="email" dir="ltr" required maxlength="254"></label><button>${labels.send}</button></form>
- <form id="code-form" hidden><p id="code-message" role="status" aria-live="polite" aria-atomic="true"></p><label>${labels.code}<input name="code" aria-describedby="code-message" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]{6,8}" dir="ltr" required></label><button>${labels.verify}</button><button type="button" id="resend" class="secondary">${labels.resend}</button><p id="resend-state" role="timer" aria-live="off"></p><button type="button" id="switch-email" class="secondary">${labels.switchEmail}</button></form>
+ <p id="intro">${labels.intro}</p><section id="social-signin" aria-label="${english?'Google and Apple sign-in':'כניסה באמצעות Google ו־Apple'}"><button type="button" id="oauth-google" class="secondary" disabled aria-describedby="oauth-google-state">${oauthLabels.google}</button><small id="oauth-google-state">${oauthLabels.checking}</small><button type="button" id="oauth-apple" class="secondary" disabled aria-describedby="oauth-apple-state">${oauthLabels.apple}</button><small id="oauth-apple-state">${oauthLabels.checking}</small><p id="oauth-status" role="status" aria-live="polite"></p><button id="retry-providers" hidden type="button" class="secondary" aria-describedby="oauth-status">${english?'Check sign-in options again':'בדיקה חוזרת של אפשרויות הכניסה'}</button><p>${oauthLabels.or}</p></section>
+ <form id="email-form"><label>${labels.email}<input name="email" type="email" autocomplete="email" dir="ltr" required maxlength="254"></label><button id="send-code">${labels.send}</button></form>
+ <button id="existing-code" hidden type="button" class="secondary" aria-describedby="message">${english?'Use a code I already received':'כניסה עם קוד שכבר קיבלתי'}</button>
+ <form id="code-form" hidden><p id="code-message" role="status" aria-live="polite" aria-atomic="true"></p><label>${labels.code}<input name="code" aria-describedby="code-message" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]{6,8}" dir="ltr" required></label><button id="verify-code">${labels.verify}</button><button type="button" id="resend" class="secondary">${labels.resend}</button><p id="resend-state" role="timer" aria-live="off"></p><button type="button" id="switch-email" class="secondary">${labels.switchEmail}</button></form>
  <section id="account" hidden aria-labelledby="account-title"><h2 id="account-title" tabindex="-1">${labels.accountTitle}</h2><p>${labels.accountNote}</p>${isolatedStaging?'':`<h3>${labels.old}</h3><ol>${labels.steps.map(s=>`<li>${s}</li>`).join('')}</ol><button id="start">${labels.start}</button><p id="not-ready" class="notice" hidden>${labels.notReady} <a href="https://doctorcoach.dr-tamireilam.chatgpt.site/">${labels.oldApp}</a></p>`}<details${isolatedStaging?' open':''}><summary>${labels.new}</summary><p>${labels.newWarning}</p><p id="new-closed" hidden>${labels.newClosed}</p><form id="new-form" hidden><p id="registration-email" dir="ltr"></p><label><input type="checkbox" name="confirmed" required class="checkbox">${labels.newConfirm}</label><button>${labels.create}</button></form></details><button id="account-signout" class="secondary">${labels.switchEmail}</button></section>
  <section id="review" hidden aria-labelledby="review-title"><h2 id="review-title" tabindex="-1">${labels.review}</h2><dl><dt>${labels.existing}</dt><dd id="existing-email" dir="ltr"></dd><dt>${labels.destination}</dt><dd id="destination-email" dir="ltr"></dd></dl><form id="link-form"><label><input type="checkbox" name="confirmed" required class="checkbox">${labels.confirm}</label><button>${labels.link}</button></form></section><button id="restart" class="secondary" hidden>${labels.restart}</button>`}
  <footer><a href="${escape(returnTo)}">${labels.cancel}</a><a href="/auth/${signout?'signout':'signin'}?lang=${english?'he':'en'}&amp;return_to=${escape(encodeURIComponent(returnTo))}" id="signin-language" lang="${english?'he':'en'}">${english?'עברית':'English'}</a></footer></main><script nonce="${nonce}">
  const target=${JSON.stringify(returnTo).replaceAll('<','\\u003c')},labels=${JSON.stringify(labels).replaceAll('<','\\u003c')},oauthLabels=${JSON.stringify(oauthLabels).replaceAll('<','\\u003c')};
  const logoutContext=${JSON.stringify(logoutContext).replaceAll('<','\\u003c')};
- const el=id=>document.getElementById(id),message=el('message');let locked=false,canRegister=false,linkingReady=false,resendAt=0,email='',incoming='';
+ const el=id=>document.getElementById(id),message=el('message');let activeWork=null,canRegister=false,linkingReady=false,resendAt=0,email='',incoming='';
  const oauthProviders={google:false,apple:false};
- const fragment=new URLSearchParams(location.hash.slice(1));incoming=${isolatedStaging?"''":"fragment.get('legacy_proof')||''"};if(location.hash)history.replaceState(null,'',location.pathname+location.search);
- async function call(path,body,signal){const r=await fetch(path,{signal,method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body),credentials:'same-origin',cache:'no-store'});if(!r.ok){const e=new Error('request failed');e.status=r.status;e.path=path;throw e;}return r.json();}
+ const fragment=new URLSearchParams(location.hash.slice(1));incoming=${isolatedStaging?"''":"fragment.get('legacy_proof')||''"};
+ if(location.hash){
+  // Removing an anchor must not erase the entry marker used to tell
+  // this sign-in form apart from a later one in the same tab.
+  try{history.replaceState(history.state,'',location.pathname+location.search);}
+  catch(error){
+   // An ordinary anchor can stay. A linking proof must be removed
+   // before any request can run, including on an isolated build.
+   if(fragment.has('legacy_proof'))throw error;
+  }
+ }
+ // A cached document with an outstanding action is replaced on return.
+ // Release its locks normally, but never start another request or render
+ // a late response in that document.
+ let retired=false;
+ ${abortableRead}
+ async function call(path,body,signal){
+  if(retired)throw Error();
+  const request=()=>fetch(path,{signal,method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body),credentials:'same-origin',cache:'no-store'});
+  // Only these routes return no cookies. Registration has a scoped
+  // status check for uncertain outcomes and is never replayed here.
+  const noCookie=['/auth/status','/auth/pending','/auth/providers','/auth/register','/auth/link','/auth/link/start','/auth/link/inspect'].includes(path);
+  const r=noCookie?await untilAbort(signal,request):await request();
+  if(!r.ok){const e=new Error('request failed');e.status=r.status;e.path=path;throw e;}
+  // Keep the cookie lock through response headers. A stalled body
+  // reader can ignore abort, but cannot apply a later Set-Cookie.
+  const result=await untilAbort(signal,()=>r.json());
+  if(retired||signal?.aborted)throw Error();
+  return result;
+ }
  // Measure the server's remaining delay on this page's monotonic clock.
  // Older gateways only return the absolute deadline.
- const resendClock=()=>globalThis.performance?.now()??Date.now();
+ // A webview can block high-resolution timing even after the code form
+ // opens. Count elapsed intervals so a change of clock never compares
+ // a performance timestamp directly with milliseconds since the epoch.
+ let lastWall=Date.now(),lastPerformance,elapsed=0;
+ function resendClock(){
+  const wall=Date.now();
+  let now;
+  try{now=globalThis.performance?.now?.();}catch{/* Use wall time for this interval. */}
+  const delta=Number.isFinite(now)&&Number.isFinite(lastPerformance)&&now>=lastPerformance
+   ?now-lastPerformance:Math.max(0,wall-lastWall);
+  lastPerformance=now;
+  lastWall=wall;
+  elapsed+=delta;
+  return elapsed;
+ }
  function restoreResend(pending){
   const delay=Number.isFinite(pending.resendAfterMs)?pending.resendAfterMs:pending.resendAt-Date.now();
   resendAt=resendClock()+Math.max(0,Math.min(60000,delay));
  }
- function controls(){document.querySelectorAll('button').forEach(b=>b.disabled=locked);if(el('resend'))el('resend').disabled=locked||resendClock()<resendAt;if(el('start'))el('start').disabled=locked||!linkingReady;for(const provider of ['google','apple'])if(el('oauth-'+provider))el('oauth-'+provider).disabled=locked||!oauthProviders[provider];}
+ function controls(){
+  const locked=!!activeWork,signInLocked=locked&&!activeWork.cancelRead;
+  document.querySelectorAll('button').forEach(b=>b.disabled=locked);
+  if(el('send-code'))el('send-code').disabled=signInLocked;
+  if(el('retry-providers'))el('retry-providers').disabled=signInLocked;
+  if(el('resend'))el('resend').disabled=locked||resendClock()<resendAt;
+  if(el('start'))el('start').disabled=locked||!linkingReady;
+  for(const provider of ['google','apple'])if(el('oauth-'+provider))el('oauth-'+provider).disabled=signInLocked||!oauthProviders[provider];
+ }
  function tick(){
   const seconds=Math.ceil((resendAt-resendClock())/1000);
   if(el('resend-state'))el('resend-state').textContent=seconds>0?labels.resendWait+' '+(seconds===1?labels.second:seconds+' '+labels.seconds):'';
@@ -256,13 +354,33 @@ export function authPage({signout,returnTo,english,isolatedStaging=false,logoutC
   notice.scrollIntoView({block:'nearest'});
  }
  async function work(fn){
-  if(locked)return;
-  locked=true;controls();message.textContent='';
+  if(activeWork)return;
+  const task={};
+  activeWork=task;controls();message.textContent='';
   if(el('code-message'))el('code-message').textContent='';
   try{await fn();}catch(e){
+   if(activeWork!==task)return;
+   // Account access can be denied after the code was consumed or while
+   // checking a lost receipt. Neither retrying the code nor polling the
+   // same account can resolve a 403. Leave ordinary startup entry intact.
+   if(e.status===403&&(['/auth/verify','/auth/register','/auth/link/start'].includes(e.path)||
+      (e.path==='/auth/status'&&(interruptedPath||pendingRegistration||panelOwner)))){
+    if(!retired)offerFreshSignIn(labels.denied);
+    return;
+   }
+   // A link denial can arrive after this session expired or another tab
+   // signed in. Retire the review without reading or revoking that session.
+   if((e.path==='/auth/link/inspect'||e.path==='/auth/link')&&[401,403,412].includes(e.status)){
+    if(retired)return;
+    offerFreshSignIn(e.status===401?labels.session:e.status===412?labels.mismatch:labels.proofError);
+    return;
+   }
    feedback(e.status===429?labels.limited:e.status===503?labels.unavailable:e.path?.includes('/auth/link')?labels.proofError:e.path==='/auth/verify'?labels.invalid:e.status===401?labels.session:labels.failed);
    if(e.path?.includes('/auth/link')||(e.status===401&&e.path!=='/auth/verify')){if(el('restart'))el('restart').hidden=false;}
-  }finally{locked=false;controls();}
+  }finally{
+   // A cancelled read must never unlock the sign-in that replaced it.
+   if(activeWork===task){activeWork=null;controls();}
+  }
  }
  // A delayed Set-Cookie can undo a newer login even after the Worker
  // accepted the original logout. Never queue a user action for a later session.
@@ -273,7 +391,8 @@ export function authPage({signout,returnTo,english,isolatedStaging=false,logoutC
    if(serverLogout)serverLogout.hidden=true;
    return withCookieLock(fn,reason=>{
     if(reason==='quota'&&onQuota)return onQuota();
-    if(reason==='storage'&&serverLogout){
+    if(reason==='timeout')feedback(labels.lockTimeout);
+    else if(reason==='storage'&&serverLogout){
      serverLogout.hidden=false;
      feedback(labels.logoutStorage);
     }else feedback(reason?labels.authStorage:labels.authBusy);
@@ -283,24 +402,40 @@ export function authPage({signout,returnTo,english,isolatedStaging=false,logoutC
  }
  let registrationContext='';
  async function account(r){
+  if(retired)return;
   if(r.linked){incoming='';location.assign(target);return;}
- try{
-  if(validMarker(r.accountViewId))sessionStorage.setItem(panelKey,r.accountViewId);
-  else sessionStorage.removeItem(panelKey);
- }catch{/* Reload will require a fresh sign-in. */}
  setRecovery(false,true);
+ panelOwner=r.accountViewId;
+ rememberView(panelKey,panelViewKey,'dcPanelView',panelOwner);
  registrationContext=r.registrationContext||'';
  canRegister=r.canRegister===true&&!!registrationContext&&!!r.email;
  el('registration-email').textContent=canRegister?r.email:'';
  el('new-form').elements.namedItem('confirmed').checked=false;
  linkingReady=r.linkingReady===true;el('email-form').hidden=true;el('code-form').hidden=true;el('intro').hidden=true;if(el('social-signin'))el('social-signin').hidden=true;el('account').hidden=false;if(el('not-ready'))el('not-ready').hidden=linkingReady;el('new-form').hidden=!canRegister;el('new-closed').hidden=canRegister;el('account-title').focus();
- if(incoming){if(incoming.length>8000)throw Object.assign(new Error(),{path:'/auth/link/inspect'});const info=await timedCall('/auth/link/inspect',{proof:incoming},20000);el('existing-email').textContent=info.existingEmail;el('destination-email').textContent=info.signInEmail;el('account').hidden=true;el('review').hidden=false;el('review-title').focus();}}
+  if(!incoming)return;
+  const invalid=()=>Object.assign(new Error(),{path:'/auth/link/inspect'});
+  if(incoming.length>8000)throw invalid();
+  const info=await timedCall('/auth/link/inspect',{proof:incoming},20000);
+  // Consent requires two visible identities and the same sign-in as
+  // the account panel when the gateway supplied its address.
+  if(typeof info?.existingEmail!=='string'||!info.existingEmail.trim()||
+     typeof info.signInEmail!=='string'||!info.signInEmail.trim()||
+     (hasEmail(r)&&r.email.trim().toLowerCase()!==info.signInEmail.trim().toLowerCase()))throw invalid();
+  el('existing-email').textContent=info.existingEmail;
+  el('destination-email').textContent=info.signInEmail;
+  el('account').hidden=true;
+  el('review').hidden=false;
+  el('review-title').focus();
+ }
  let challengeContext='',challengeMarker='';
  // Only remember an opaque view marker in this tab, never an address,
  // code, cookie or the context used by verify and resend.
  const resumeKey='dc-email-resume-v1',panelKey='dc-account-view-v1';
  const validMarker=value=>typeof value==='string'&&/^[a-f0-9]{64}$/.test(value);
- const recovering=()=>new URLSearchParams(location.search).get('fresh')==='1';
+ // History writes can fail while this document is still interactive.
+ let pendingRecovery;
+ const recoveryFlag=name=>pendingRecovery?.[name]??(new URLSearchParams(location.search).get(name)==='1');
+ const recovering=()=>recoveryFlag('fresh');
  function readResumeId(){
   try{
    const marker=sessionStorage.getItem(resumeKey);
@@ -308,11 +443,36 @@ export function authPage({signout,returnTo,english,isolatedStaging=false,logoutC
   }catch{/* Private browsing may disable storage. */}
   return '';
  }
- function rememberRequest(marker){
+ // Language variants share a local tag for the same request or account
+ // panel. History never contains the corresponding server identifier.
+ const viewKey='dc-email-view-v1',panelViewKey='dc-panel-view-v1';
+ let panelOwner='';
+ function matchesView(key,field){
   try{
-   if(validMarker(marker))sessionStorage.setItem(resumeKey,marker);
-   else sessionStorage.removeItem(resumeKey);
-  }catch{/* Code entry remains available in the current page. */}
+   const view=sessionStorage.getItem(key);
+   return !!view&&history.state?.[field]===view;
+  }catch{return false;}
+ }
+ function rememberRequest(marker){
+  rememberView(resumeKey,viewKey,'dcEmailView',marker);
+ }
+ function rememberView(markerKey,tagKey,field,marker){
+  try{
+   if(!validMarker(marker)){
+    sessionStorage.removeItem(markerKey);
+    sessionStorage.removeItem(tagKey);
+    return;
+   }
+   let view=marker===sessionStorage.getItem(markerKey)?sessionStorage.getItem(tagKey):null;
+   if(!view||!/^([0-9]{1,10}-){3}[0-9]{1,10}$/.test(view)){
+    sessionStorage.removeItem(tagKey);
+    sessionStorage.setItem(markerKey,marker);
+    if(!globalThis.crypto?.getRandomValues)return;
+    view=crypto.getRandomValues(new Uint32Array(4)).join('-');
+    sessionStorage.setItem(tagKey,view);
+   }
+   if(history.state?.[field]!==view)history.replaceState({[field]:view},'');
+  }catch{/* The current form remains usable without history recovery. */}
  }
  function showCode(context,notice=labels.sent,marker){
   // A second tab can replace the shared cookies while this tab is in
@@ -329,8 +489,7 @@ export function authPage({signout,returnTo,english,isolatedStaging=false,logoutC
   feedback(notice);tick();
  }
  let interruptedPath='';
- async function timedCall(path,body,timeout){
-  const controller=new AbortController();
+ async function timedCall(path,body,timeout,controller=new AbortController()){
   const timer=setTimeout(()=>controller.abort(),timeout);
   try{return await call(path,body,controller.signal);}
   finally{clearTimeout(timer);}
@@ -353,6 +512,7 @@ export function authPage({signout,returnTo,english,isolatedStaging=false,logoutC
    const receipt=await timedCall(path,body,30000);
    if(path==='/auth/send'?receipt?.sent===true&&confirmedChallenge(receipt):confirmedSession(receipt))return receipt;
   }catch(error){
+   if(retired)return null;
    replaced=error.status===412;
    // A gateway error can arrive after the code was sent or consumed.
    // Preserve definitive client errors such as a wrong code or rate limit.
@@ -378,10 +538,40 @@ export function authPage({signout,returnTo,english,isolatedStaging=false,logoutC
   if(!receipt)return;
   resendAt=resendClock()+60000;showCode(receipt.challengeContext,labels.sent,receipt.resumeId);
  }
+ // A language switch or reload can happen before a slow status check
+ // or send returns. Mark this tab as starting its own sign-in immediately.
+ // Keep the address out of both URLs and browser storage.
+ const existingCode=el('existing-code');
+ const sameAddress=()=>el('email-form').querySelector('[name=email]').value.trim().toLowerCase()===email.trim().toLowerCase();
+ function beginEmailEntry(){
+  if(activeWork?.cancelLookup&&sameAddress())return;
+  activeWork?.cancelLookup?.();
+  existingCode.hidden=true;
+  if(incoming||recovering()||el('email-form').hidden)return;
+  rememberRequest();
+  setRecovery(true);
+  el('retry-signin').hidden=true;
+ }
+ // Mobile keyboards may commit through only one of these events. A
+ // case-only autofill must keep the existing code option available.
+ function emailEntryChanged(){
+  if(existingCode.hidden||!sameAddress())beginEmailEntry();
+ }
+ const emailForm=el('email-form');
+ for(const event of ['input','change','compositionend'])emailForm?.addEventListener(event,emailEntryChanged);
+ // Autofill can populate the visible field without an event before
+ // navigation. Scope the language link before its default action runs.
+ if(emailForm)el('signin-language')?.addEventListener('click',()=>{
+  if(!emailForm.hidden&&emailForm.querySelector('[name=email]').value.trim())emailEntryChanged();
+ });
  // The browser validates the field at submit. Mobile autofill or a quick
  // edit can replace it while the cross-tab cookie lock is being acquired.
  function submitField(event,name,action){
   event.preventDefault();
+  if(name==='email'){
+   beginEmailEntry();
+   activeWork?.cancelRead?.();
+  }
   const field=event.target.elements.namedItem(name),submitted=field.value;
   void cookieWork(async release=>{
    if(field.value!==submitted){
@@ -397,40 +587,100 @@ export function authPage({signout,returnTo,english,isolatedStaging=false,logoutC
  }
  el('email-form')?.addEventListener('submit',e=>submitField(e,'email',async value=>{
   email=value;
-  await send();
+  try{await send();}catch(error){
+   // A previous code may still be active after switching email or
+   // cancelling a slow startup check. Wait for an explicit lookup.
+   if(error.status===429&&!incoming){
+    existingCode.hidden=false;
+    existingCode.scrollIntoView({block:'nearest'});
+   }
+   throw error;
+  }
+ }));
+ existingCode?.addEventListener('click',()=>void work(async()=>{
+  const field=el('email-form').querySelector('[name=email]');
+  const requested=email.trim().toLowerCase();
+  const current=()=>!existingCode.hidden&&field.value.trim().toLowerCase()===requested;
+  if(!current()){existingCode.hidden=true;return;}
+  // Only check the selected address. Another tab may own the session.
+  // Only this read can be abandoned on an address edit. A late response
+  // must not change the controls, marker or challenge for the new request.
+  const task=activeWork,controller=new AbortController();
+  task.cancelLookup=()=>{
+   activeWork=null;
+   controller.abort();
+   controls();
+  };
+  const pending=await timedCall('/auth/pending',{email:requested},20000,controller);
+  if(activeWork!==task)return;
+  if(!current()){existingCode.hidden=true;return;}
+  if(pending?.pending===false){
+   existingCode.hidden=true;
+   feedback(labels.noActiveCode);
+   field.focus();
+   return;
+  }
+  if(!confirmedPending(pending)||pending.email!==requested||!validMarker(pending.resumeId))throw new Error();
+  existingCode.hidden=true;
+  email=requested;
+  restoreResend(pending);
+  showCode(pending.challengeContext,labels.pending,pending.resumeId);
  }));
  // Validate the full insertion. A native maxlength can silently turn a longer
  // paste into a valid prefix before this handler sees it.
- el('code-form')?.addEventListener('input',e=>{
-  const field=e.target;
-  if(field.name!=='code'||e.isComposing)return;
-  const compact=field.value.replace(/[\\s\\u200e\\u200f]/g,'');
+ function normalizeCode(field){
+  // A copied code can have a single outer bidi isolate. Keep embedded
+  // controls and overrides invalid. Map only decimal glyphs, never a numeric
+  // value that could lose leading zeroes or accept unrelated symbols.
+  const compact=field.value.replace(/[\\s\\u200e\\u200f\\u061c]/g,'')
+   .replace(/^[\\u2066-\\u2068](.*)\\u2069$/,'$1')
+   .replace(/[\\u2010\\u2011]/g,'-')
+   // Each of these digit blocks starts at a multiple of 16.
+   .replace(/[\\u0660-\\u0669\\u06f0-\\u06f9\\uff10-\\uff19]/g,d=>String(d.charCodeAt(0)%16));
   if(!/^[0-9]+(?:-[0-9]+)*$/.test(compact))return;
   const digits=compact.replaceAll('-','');
   if(/^[0-9]{6,8}$/.test(digits)&&digits!==field.value)field.value=digits;
+ }
+ // Autofill and IMEs can commit without a final non-composing input event.
+ for(const event of ['input','change','compositionend'])el('code-form')?.addEventListener(event,e=>{
+  if(e.target.name==='code'&&!e.isComposing)normalizeCode(e.target);
  });
+ // Silent autofill may skip all three events. Default button activation
+ // (including Enter) precedes native pattern validation and submit.
+ el('verify-code')?.addEventListener('click',()=>normalizeCode(el('code-form').elements.namedItem('code')));
  el('code-form')?.addEventListener('submit',e=>submitField(e,'code',async(code,release)=>{
   if(!challengeContext)return;
   const receipt=await emailAction('/auth/verify',{code,challengeContext});
   if(!receipt)return;
   challengeContext='';
   el('code-form').querySelector('[name=code]').value='';
-  await release?.();await changedAccount(receipt,'authenticated');
+  await changedAccount(receipt,'authenticated',release);
  }));
  el('resend')?.addEventListener('click',()=>{if(resendClock()>=resendAt)void cookieWork(send);});
  async function loadProviders(){
+  const retry=el('retry-providers'),status=el('oauth-status');
+  retry.hidden=true;
+  status.textContent=oauthLabels.checking;
   let available;
-  try{available=await timedCall('/auth/providers',{},15000);}
+  try{
+   available=await timedCall('/auth/providers',{},15000);
+  }
   catch{/* Email remains usable even if provider discovery stalls. */}
   for(const provider of ['google','apple']){
    oauthProviders[provider]=available?.[provider]===true;
-   el('oauth-'+provider+'-state').textContent=oauthProviders[provider]?'':available?oauthLabels.pending:oauthLabels.unknown;
+   el('oauth-'+provider+'-state').textContent=oauthProviders[provider]?'':available?.[provider]===false?oauthLabels.pending:oauthLabels.unknown;
   }
-  el('oauth-status').textContent=available?oauthLabels.ready:oauthLabels.discoveryFailed;
+  // A confirmed provider can start sign-in while the other is being rechecked.
+  // Never replace that action's feedback with a late discovery result.
+  retry.hidden=typeof available?.google==='boolean'&&typeof available?.apple==='boolean';
+  if(status.textContent===oauthLabels.checking){
+   status.textContent=retry.hidden||oauthProviders.google||oauthProviders.apple?oauthLabels.ready:oauthLabels.discoveryFailed;
+  }
   controls();
  }
  for(const provider of ['google','apple'])el('oauth-'+provider)?.addEventListener('click',()=>{
   if(!oauthProviders[provider])return;
+  activeWork?.cancelRead?.();
   void cookieWork(async release=>{
    const status=el('oauth-status');
    status.textContent='';
@@ -440,7 +690,7 @@ export function authPage({signout,returnTo,english,isolatedStaging=false,logoutC
     if(destination.protocol!=='https:')throw new Error('Invalid sign-in destination');
     try{sessionStorage.setItem('${oauthLanguageKey}','${lang}');}catch{/* Optional preference. */}
     await release?.();
-    location.assign(destination.href);
+    if(!retired)location.assign(destination.href);
    }catch(error){
     status.textContent=error.status===429?labels.limited:error.status===503?labels.unavailable:oauthLabels.failed;
     status.scrollIntoView({block:'nearest'});
@@ -459,12 +709,14 @@ export function authPage({signout,returnTo,english,isolatedStaging=false,logoutC
  });
  // A different tab can own both cookies. Keep only a non-sensitive flag
  // on this sign-in page and its language link, never on the app destination.
- function setRecovery(active,panel=false){
+ function setRecovery(active,panel=false,entryOnly=false){
   const search=new URLSearchParams(location.search);
   const link=el('signin-language');
   function flags(params){
    if(active)params.set('fresh','1');
    else params.delete('fresh');
+   if(entryOnly)params.set('entry','1');
+   else params.delete('entry');
    if(panel)params.set('panel','1');
    else params.delete('panel');
   }
@@ -473,20 +725,40 @@ export function authPage({signout,returnTo,english,isolatedStaging=false,logoutC
    flags(next.searchParams);
    link.href=next.href;
   }
-  if(!panel&&search.has('panel')){
-   try{sessionStorage.removeItem(panelKey);}catch{/* Storage is optional. */}
+  // A restored document must not clear a later panel needed by Forward.
+  if(!panel&&search.has('panel')&&panelOwner){
+   try{
+    if(sessionStorage.getItem(panelKey)===panelOwner){
+     sessionStorage.removeItem(panelKey);
+     sessionStorage.removeItem(panelViewKey);
+    }
+   }catch{/* Storage is optional. */}
   }
-  if(active===(search.get('fresh')==='1')&&panel===(search.get('panel')==='1')&&!search.has('oauth_error'))return;
+  pendingRecovery=undefined;
+  if(active===(search.get('fresh')==='1')&&entryOnly===(search.get('entry')==='1')&&panel===(search.get('panel')==='1')&&!search.has('oauth_error'))return;
   search.delete('oauth_error');
   flags(search);
   const query=search.toString();
-  history.replaceState(null,'',location.pathname+(query?'?'+query:''));
+  const suffix=query?'?'+query:'';
+  try{
+   history.replaceState({dcSignInEntry:true},'',location.pathname+suffix);
+   if(location.search===suffix)return;
+  }catch{/* Keep the flags locally if history rejected the update. */}
+  pendingRecovery={fresh:active,entry:entryOnly,panel};
  }
- let pendingRegistration='';
+ let pendingRegistration=null;
  function clearAccountPanel(){
-  setRecovery(true);
-  rememberRequest();
-  incoming=registrationContext=pendingRegistration='';
+  // Back can restore a panel after a later visit requested a code.
+  // Leave that request for Forward and keep this form separate through
+  // both the expired-session notice and the return to email entry.
+  const preserveCode=(recoveryFlag('panel')||recoveryFlag('entry'))&&!!readResumeId();
+  setRecovery(true,false,preserveCode);
+  if(!preserveCode)rememberRequest();
+  resetAccountFields();
+ }
+ function resetAccountFields(){
+  panelOwner=incoming=registrationContext='';
+  pendingRegistration=null;
   canRegister=linkingReady=false;
   el('new-form').elements.namedItem('confirmed').checked=false;
   el('link-form').elements.namedItem('confirmed').checked=false;
@@ -495,9 +767,17 @@ export function authPage({signout,returnTo,english,isolatedStaging=false,logoutC
   el('destination-email').textContent='';
   el('account').hidden=el('review').hidden=el('restart').hidden=true;
  }
- function showFreshSignIn(){
-  // Never reuse a previous tab's challenge, registration consent or linking proof.
-  clearAccountPanel();
+ // Only a failed check of a specific email request can keep its retry
+ // screen across Back. No address, code or verification context is needed.
+ let failedResumeId='';
+ function showFreshSignIn(entryOnly=false){
+  failedResumeId='';
+  // A later history entry may still need its own recovery marker. Keep
+  // this form separate on reload and language change until it gets a code.
+  if(entryOnly){
+   setRecovery(true,false,true);
+   resetAccountFields();
+  }else clearAccountPanel();
   email=challengeContext=challengeMarker=interruptedPath='';
   el('return-signin').hidden=true;
   el('retry-signin').hidden=true;
@@ -512,11 +792,16 @@ export function authPage({signout,returnTo,english,isolatedStaging=false,logoutC
  }
  el('return-signin')?.addEventListener('click',()=>{
   message.textContent='';
-  showFreshSignIn();
+  const stored=failedResumeId&&readResumeId();
+  showFreshSignIn(!!stored&&stored!==failedResumeId);
  });
  function offerFreshSignIn(text){
   // The replacement session may still be in use. Do not sign it out or read it.
   clearAccountPanel();
+  email=challengeContext=challengeMarker=interruptedPath='';
+  emailForm.querySelector('[name=email]').value='';
+  el('code-form').querySelector('[name=code]').value='';
+  el('code-form').hidden=el('retry-signin').hidden=true;
   el('social-signin').hidden=true;
   message.textContent=text;
   const back=el('return-signin');
@@ -525,24 +810,28 @@ export function authPage({signout,returnTo,english,isolatedStaging=false,logoutC
  }
  function offerRegistrationCheck(){
   const retry=el('retry-signin');
-  message.textContent=labels.registrationUnknown;
-  retry.textContent=labels.checkRegistration;
+  message.textContent=pendingRegistration.link?labels.linkUnknown:labels.registrationUnknown;
+  retry.textContent=pendingRegistration.link?labels.checkLink:labels.checkRegistration;
   retry.hidden=false;
   retry.scrollIntoView({block:'center'});
  }
  async function checkRegistration(){
+  const {context,link}=pendingRegistration;
   el('retry-signin').hidden=true;
   let session;
   try{
-   session=await timedCall('/auth/status',{registrationContext:pendingRegistration},20000);
-   if(session?.registrationMatched!==true||session.authenticated!==true||typeof session.linked!=='boolean'||
-      (!session.linked&&session.canRegister&&(!session.email||session.registrationContext!==pendingRegistration))){
+   session=await timedCall('/auth/status',{registrationContext:context},20000);
+   if(session?.registrationMatched!==true||!confirmedSession(session)||
+      (!session.linked&&session.canRegister&&!hasEmail(session))||
+      (!session.linked&&(link||session.canRegister)&&session.registrationContext!==context)){
     offerRegistrationCheck();return;
    }
   }catch(error){
+   if(retired)return;
+   if(error.status===403)throw error;
    if(error.status!==401&&error.status!==412){offerRegistrationCheck();return;}
-   pendingRegistration='';
-   if(error.status===412)offerFreshSignIn(labels.registrationMismatch);
+   pendingRegistration=null;
+   if(error.status===412)offerFreshSignIn(link?labels.mismatch:labels.registrationMismatch);
    else{
     showFreshSignIn();
     message.textContent=labels.session;
@@ -550,7 +839,7 @@ export function authPage({signout,returnTo,english,isolatedStaging=false,logoutC
    }
    return;
   }
-  pendingRegistration='';
+  pendingRegistration=null;
   if(session.linked)await changedAccount(session,'linked');
   else await account(session);
  }
@@ -573,7 +862,7 @@ export function authPage({signout,returnTo,english,isolatedStaging=false,logoutC
      if(error.status===412)offerFreshSignIn(labels.registrationChanged);
      else if(error.status===401)offerFreshSignIn(labels.session);
      else{
-      pendingRegistration=offer;
+      pendingRegistration={context:offer,link:false};
       offerRegistrationCheck();
      }
     }else if(error.status===409){
@@ -598,13 +887,39 @@ export function authPage({signout,returnTo,english,isolatedStaging=false,logoutC
   const handoff=new URL(r.handoffUrl);
   handoff.searchParams.set('lang','${lang}');location.assign(handoff.href);
  }));
- el('link-form')?.addEventListener('submit',e=>{e.preventDefault();if(!e.target.elements.namedItem('confirmed').checked||!incoming)return;void work(async()=>{await changedAccount(await call('/auth/link',{proof:incoming,confirmed:true}),'linked');incoming='';});});
+ el('link-form')?.addEventListener('submit',e=>{
+  e.preventDefault();
+  const consent=e.target.elements.namedItem('confirmed');
+  if(el('review').hidden||!consent.checked||!incoming)return;
+  void work(async()=>{
+   const context=registrationContext;
+   try{
+    const receipt=await timedCall('/auth/link',{proof:incoming,confirmed:true},20000);
+    await changedAccount(receipt,'linked');
+    incoming='';
+   }catch(error){
+    if(retired)return;
+    consent.checked=false;
+    if(error.status&&error.status<500)throw error;
+    // The one-use proof may already be consumed. Clear the review
+    // and check only the original session on an explicit request.
+    resetAccountFields();
+    if(!context){offerFreshSignIn(labels.linkUnknown);return;}
+    pendingRegistration={context,link:true};
+    offerRegistrationCheck();
+   }
+  });
+ });
  // An accepted code replaces the session even when linking is still pending.
  // Ordinary startup reads never signal a change.
- async function changedAccount(receipt,field){
+ async function changedAccount(receipt,field,release){
   if(receipt?.[field]!==true)throw new Error('Account change not confirmed');
   if(field==='authenticated'){rememberRequest();setRecovery(false);}
   notifySessionChange('${sessionChangedSignal}');
+  // Finish this tab's marker cleanup and signal the confirmed change
+  // before yielding. A later page may own a different code by the
+  // time IndexedDB finishes releasing the lease. account checks retired.
+  if(release)await release();
   await account(receipt);
  }
  ${sessionNotifier}
@@ -639,7 +954,7 @@ export function authPage({signout,returnTo,english,isolatedStaging=false,logoutC
   notifySessionChange('${signoutSignal}');
   incoming='';
   await release?.();
-  location.assign(switchEmail||revokeOnly?destination+'&fresh=1':destination);
+  if(!retired)location.assign(switchEmail||revokeOnly?destination+'&fresh=1':destination);
  }
  el('account-signout')?.addEventListener('click',()=>void cookieWork(release=>logout({release,switchEmail:true})));
  // A failed lease lookup never authorizes cookie writes or an automatic retry.
@@ -660,11 +975,31 @@ export function authPage({signout,returnTo,english,isolatedStaging=false,logoutC
   };
   const resumeId=readResumeId();
   if(!resumeId){fresh();return;}
+  if(failedResumeId&&failedResumeId!==resumeId){showFreshSignIn(true);return;}
+  failedResumeId='';
   const retry=el('retry-signin'),back=el('return-signin');
   retry.hidden=back.hidden=el('email-form').hidden=true;
+  // A second history traversal can freeze this document before the
+  // first recheck finishes. Only the scoped read may be abandoned.
+  const task=activeWork,controller=new AbortController();
+  task.cancelResume=()=>{
+   activeWork=null;
+   controller.abort();
+   return resumeId;
+  };
+  // A newer form may have taken ownership while the response was in
+  // flight. Neither an expired reply nor a success may replace its marker.
+  const current=()=>{
+   if(activeWork!==task)return false;
+   const stored=readResumeId();
+   if(stored===resumeId)return true;
+   showFreshSignIn(!!stored);
+   return false;
+  };
   let pending;
   try{
-   pending=await timedCall('/auth/pending',{resumeId},20000);
+   pending=await timedCall('/auth/pending',{resumeId},20000,controller);
+   if(!current())return;
    if(pending?.pending===false){fresh();return;}
    // An incomplete read is retryable. Keep the tab marker until the
    // gateway confirms expiry or another request.
@@ -672,11 +1007,13 @@ export function authPage({signout,returnTo,english,isolatedStaging=false,logoutC
    if(pending.resumeId!==resumeId){fresh();return;}
    if(!confirmedPending(pending))throw new Error();
   }catch{
+   if(!current())return;
+   failedResumeId=resumeId;
    message.textContent=notice?notice+' '+labels.failed:labels.failed;
    retry.hidden=back.hidden=false;
    retry.scrollIntoView({block:'center'});
    return;
-  }
+  }finally{delete task.cancelResume;}
   email=pending.email;
   restoreResend(pending);
   showCode(pending.challengeContext,notice?notice+' '+labels.pending:labels.pending,resumeId);
@@ -689,6 +1026,7 @@ export function authPage({signout,returnTo,english,isolatedStaging=false,logoutC
   let accountViewId;
   try{accountViewId=sessionStorage.getItem(panelKey);}catch{/* Require fresh sign-in below. */}
   if(!validMarker(accountViewId)){offerFreshSignIn(labels.mismatch);return;}
+  panelOwner=accountViewId;
   let session;
   try{
    session=await timedCall('/auth/status',{accountViewId},20000);
@@ -704,13 +1042,24 @@ export function authPage({signout,returnTo,english,isolatedStaging=false,logoutC
  }
  async function restoreSignIn(){
   if(!interruptedPath&&recovering()){await resumeCode();return;}
-  if(!interruptedPath&&new URLSearchParams(location.search).get('panel')==='1'){await resumeAccount();return;}
+  if(!interruptedPath&&recoveryFlag('panel')){await resumeAccount();return;}
   const retry=el('retry-signin');
-  retry.hidden=true;
+  retry.hidden=el('return-signin').hidden=true;
   const controller=new AbortController();
   // Bound both startup reads, including the response bodies. Never replay a sign-in action.
   const timer=setTimeout(()=>controller.abort(),20000);
   const action=interruptedPath;
+  // Only an ordinary startup read can yield to explicit email or provider sign-in.
+  // Leave verification, recovery, linking and all cookie writes serialized.
+  const task=activeWork;
+  if(!action&&!incoming){
+   task.cancelRead=()=>{
+    activeWork=null;
+    clearTimeout(timer);
+    controller.abort();
+   };
+   controls();
+  }
   const requestedEmail=email.trim().toLowerCase();
   // Neither sending a code nor a rejected stale challenge (412) can
   // sign this tab in. Another session may even have the same email.
@@ -735,6 +1084,7 @@ export function authPage({signout,returnTo,english,isolatedStaging=false,logoutC
      if(incoming)message.textContent=labels.session;
     }
    }
+   if(activeWork!==task)return;
    if(!session&&!checkingCode){
     pending=await call('/auth/pending',pendingOnly?{email:requestedEmail}:{},controller.signal);
     if(pending?.pending!==false&&!confirmedPending(pending)){
@@ -742,16 +1092,24 @@ export function authPage({signout,returnTo,english,isolatedStaging=false,logoutC
     }
    }
   }catch(error){
+   if(activeWork!==task)return;
+   // A retry of the initial read would now clear the user's entry.
+   if(!action&&recovering())return;
+   // If the pending-code check is also unavailable, allow an explicit
+   // local restart. An uncertain verification or link must still be resolved.
+   if(pendingOnly&&!incoming)el('return-signin').hidden=false;
    retry.hidden=false;
    retry.scrollIntoView({block:'center'});
    throw error;
-  }finally{clearTimeout(timer);}
+  }finally{clearTimeout(timer);delete task.cancelRead;}
+  if(activeWork!==task)return;
   interruptedPath='';
   // Autofill or typing may have started while reading the shared session
   // or challenge. Keep this tab on the entered address in either case.
   const restoredEmail=session?.email??(pending?.pending?pending.email:'');
   if(!action&&restoredEmail){
    const entered=el('email-form').querySelector('[name=email]').value.trim().toLowerCase();
+   if(!entered&&recovering())return; // Edited and then cleared during this read.
    if(entered&&entered!==restoredEmail.trim().toLowerCase()){
     rememberRequest();
     if(!incoming)setRecovery(true);
@@ -778,11 +1136,109 @@ export function authPage({signout,returnTo,english,isolatedStaging=false,logoutC
    message.textContent=labels.noCode;
   }
  }
+ // Reload has no link click and may follow a silent password-manager edit.
+ // Only an empty, visible form can opt into ordinary startup on reload.
+ // A missing pagehide or unavailable tab storage must not select another
+ // tab's account. Never store the address, even for one navigation.
+ function freshEntryReason(){
+  const key='dc-empty-signin-v1';
+  let empty=false;
+  try{
+   const previous=sessionStorage.getItem(key);
+   sessionStorage.removeItem(key);
+   empty=previous==='1';
+  }catch{/* No confirmed empty form. */}
+  // A page restored from memory skips initializeSignIn. Clear private
+  // fields before the browser freezes it, without changing tab storage
+  // for the next document or interrupting a submitted cookie operation.
+  let cachedResumeId='';
+  globalThis.addEventListener?.('pagehide',event=>{
+   if(event.persisted){
+    activeWork?.cancelRead?.();
+    activeWork?.cancelLookup?.();
+    const rechecking=activeWork?.cancelResume?.();
+    if(activeWork)retired=true;
+    const code=el('code-form');
+    cachedResumeId=rechecking||(!retired&&!code.hidden&&recovering()?challengeMarker:'');
+    resetAccountFields();
+    email=challengeContext=challengeMarker=interruptedPath='';
+    emailForm.querySelector('[name=email]').value='';
+    code.querySelector('[name=code]').value='';
+    message.textContent=el('code-message').textContent='';
+    emailForm.hidden=code.hidden=existingCode.hidden=true;
+    return;
+   }
+   try{
+    if(!emailForm.hidden&&!emailForm.querySelector('[name=email]').value.trim())sessionStorage.setItem(key,'1');
+    else sessionStorage.removeItem(key);
+   }catch{/* Storage is optional. */}
+  });
+  globalThis.addEventListener?.('pageshow',event=>{
+   if(!event.persisted)return;
+   // Recheck only this document's own code. Never replay a send,
+   // verification, registration or account link after traversal.
+   const stored=readResumeId();
+   const resume=cachedResumeId&&cachedResumeId===stored;
+   cachedResumeId='';
+   if(retired){
+    // Leave any in-flight action to finish under its original lock.
+    // Replace the frozen document without retrying that action.
+    location.replace('/auth/signin?lang=${lang}&return_to='+encodeURIComponent(target)+'&fresh=1'+(stored?'&entry=1':''));
+    return;
+   }
+   // The read already failed. Let the user decide when to retry,
+   // without polling while offline or switching to a newer request.
+   if(failedResumeId&&failedResumeId===stored){
+    message.textContent=labels.failed;
+    controls();
+    return;
+   }
+   if(resume)void work(()=>resumeCode());
+   else{showFreshSignIn(!!stored);controls();}
+  });
+  // A rebuilt document can have history state but no navigation timing.
+  // Mark plain forms too, before any input or silent autofill. Request
+  // and panel tags replace this flag when their identity is known.
+  let seen=false,blocked=false;
+  try{
+   const state=history.state;
+   seen=!!(state?.dcSignInEntry||state?.dcEmailView||state?.dcPanelView);
+   if(!seen){
+    history.replaceState({...state,dcSignInEntry:true},'');
+    // Without a usable entry marker or timing, a new visit and a
+    // rebuilt form are indistinguishable. Require explicit sign-in.
+    blocked=!history.state?.dcSignInEntry;
+   }
+  }catch{blocked=true;}
+  // Some webviews only expose the numeric Navigation Timing API.
+  // A blocked timing read must not stop sign-in or assume a new visit.
+  let type;
+  try{type=globalThis.performance?.getEntriesByType?.('navigation')?.[0]?.type;}
+  catch{blocked=true;}
+  if(!type){
+   try{
+    const legacy=globalThis.performance?.navigation?.type;
+    if(legacy===2)type='back_forward';
+    else if(legacy===1)type='reload';
+    else if(legacy===0)type='navigate';
+   }catch{blocked=true;}
+   if(!type&&(blocked||seen))return 'history';
+  }
+  // Back/Forward can rebuild an older form before the browser restores
+  // its fields. The empty flag belongs to the page just left, which may
+  // be a different sign-in entry. Only trust it on a direct reload.
+  if(type==='back_forward')return 'history';
+  return !empty&&type==='reload'?'reload':null;
+ }
  function initializeSignIn(){
+  const freshEntry=freshEntryReason();
   const issue=new URLSearchParams(location.search).get('oauth_error');
+  // A blocked history write can leave oauth_error on an older URL.
+  // Back must not consume the language choice of a later provider attempt.
+  const restoredError=issue&&freshEntry==='history';
   // After email verification retires the provider cookie, the callback
   // has no locale. Restore only this tab's language, never its old destination.
-  if(issue){
+  if(issue&&!restoredError){
    try{
     const previous=sessionStorage.getItem('${oauthLanguageKey}');
     sessionStorage.removeItem('${oauthLanguageKey}');
@@ -793,13 +1249,39 @@ export function authPage({signout,returnTo,english,isolatedStaging=false,logoutC
    }catch{/* The default error page remains usable without storage. */}
   }
   el('retry-signin').addEventListener('click',()=>void work(pendingRegistration?checkRegistration:restoreSignIn));
+  // Only retry discovery. Preserve the current email challenge and any typed digits.
+  const retryProviders=el('retry-providers');
+  retryProviders.addEventListener('click',()=>{
+   if(!retryProviders.hidden&&!retryProviders.disabled)void loadProviders();
+  });
   void loadProviders();
   setInterval(tick,1000);
   // A canceled or failed provider flow did not sign this tab in.
   // Resume only its own email request, never a shared session.
+  if(freshEntry==='history'&&recoveryFlag('panel')&&
+     !matchesView(panelViewKey,'dcPanelView')){
+   showFreshSignIn(!!readResumeId());
+   return;
+  }
+  if(restoredError&&!matchesView(viewKey,'dcEmailView')){
+   showFreshSignIn(!!readResumeId());
+   message.textContent=issue==='cancelled'?oauthLabels.cancelled:oauthLabels.failed;
+   return;
+  }
+  if(recovering()&&(recoveryFlag('entry')||
+     (freshEntry==='history'&&readResumeId()&&!matchesView(viewKey,'dcEmailView')))){
+   showFreshSignIn(true);
+   return;
+  }
   if(issue||recovering()){
    setRecovery(true);
    incoming='';
+  }
+  if(freshEntry&&!issue&&!incoming&&!recovering()&&!recoveryFlag('panel')){
+   // A rebuilt form may predate the code sent from another history entry.
+   // Preserve the tab marker for Forward without reading that code here.
+   showFreshSignIn(freshEntry==='history'&&!!readResumeId());
+   return;
   }
   if(issue)void work(()=>resumeCode(issue==='cancelled'?oauthLabels.cancelled:oauthLabels.failed));
   else void work(restoreSignIn);

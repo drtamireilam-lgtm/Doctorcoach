@@ -22,16 +22,20 @@ import * as painContext from '../lib/anatomy-pain-context.ts';
 import * as experience from '../lib/workout-experience.ts';
 import * as autosave from '../lib/set-autosave.ts';
 import * as deload from '../lib/training-deload.ts';
+import * as programDecimals from '../lib/program-decimal.ts';
+import * as doseDisplay from '../lib/program-dose-display.ts';
+import * as draftNavigation from '../lib/program-draft-navigation.ts';
+import * as customExercises from '../lib/custom-exercise-types.ts';
 import {platform,client} from './platform-db.mjs';
 
 // Exercise the real component handlers with React-like state across renders,
 // and persist through the real owner-scoped store rather than a patch mock.
-function setLine({effects=false,document:doc,storage,owner,useLoadUnit=()=> 'kg'}={}){
- const source=readFileSync(new URL('../components/training-workspace.tsx',import.meta.url),'utf8')+'\nexports.RenderSetLine=SetLine;exports.useOptions=useSetLoadOptions;';
+function setLine({effects=false,language='he',document:doc,storage,owner,useLoadUnit=()=> 'kg'}={}){
+ const source=readFileSync(new URL('../components/training-workspace.tsx',import.meta.url),'utf8')+'\nexports.RenderSetLine=SetLine;exports.useOptions=useSetLoadOptions;exports.PlanEditor=PlanEditor;';
  const code=ts.transpileModule(source,{compilerOptions:{jsx:ts.JsxEmit.ReactJSX,module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022}}).outputText;
  const state=[];let cursor=0;const exports={},pendingEffects=[],cleanups=[];
  const react={useMemo:fn=>fn(),useState:initial=>{const n=cursor++;if(!(n in state))state[n]=typeof initial==='function'?initial():initial;return [state[n],v=>{state[n]=typeof v==='function'?v(state[n]):v}]},useRef:initial=>{const n=cursor++;return state[n]??(state[n]={current:initial})},useEffect:(effect,deps)=>{if(!effects)return;const n=cursor++,old=state[n];if(!old||deps.some((value,i)=>!Object.is(value,old[i]))){state[n]=deps;pendingEffects.push(()=>{cleanups[n]?.();cleanups[n]=effect()})}}};
- const modules={'../lib/set-decimal':decimals,'../components/language-provider':{Localize:'Localize',useLanguage:()=>({language:'he'})},'react':react,'react/jsx-runtime':{jsx:(type,props)=>({type,props}),jsxs:(type,props)=>({type,props})},'../lib/content':{exercises:[],templates:[]},'./load-unit-picker':{useLoadUnit},'../lib/localization':{displayLocale:()=> 'he-IL'},'../lib/training':training,'../lib/set-load':loads,'../lib/load-units':units,'../lib/effort':effort,'../lib/workout-sections':sections,'../lib/workout-navigation':navigation,'../lib/first-workout-guide':guide,'../lib/workout-days':days,'../lib/workout-experience':experience};
+ const modules={'../lib/set-decimal':decimals,'../components/language-provider':{Localize:'Localize',useLanguage:()=>({language})},'react':react,'react/jsx-runtime':{jsx:(type,props)=>({type,props}),jsxs:(type,props)=>({type,props})},'../lib/content':{exercises:[],templates:[]},'./load-unit-picker':{useLoadUnit},'../lib/localization':{displayLocale:()=> 'he-IL'},'../lib/training':training,'../lib/set-load':loads,'../lib/load-units':units,'../lib/effort':effort,'../lib/workout-sections':sections,'../lib/workout-navigation':navigation,'../lib/first-workout-guide':guide,'../lib/workout-days':days,'../lib/workout-experience':experience};
  react.useCallback=fn=>fn;
  react.useSyncExternalStore=(_,read)=>read();
  modules['../lib/workout-progress']=progress;
@@ -44,6 +48,8 @@ function setLine({effects=false,document:doc,storage,owner,useLoadUnit=()=> 'kg'
  modules['../lib/set-autosave']=autosave;
  modules['../lib/training-deload']=deload;
  modules['../lib/session-opening-load']=openingLoads;modules['./session-opening-load']={SessionOpeningLoad:'SessionOpeningLoad'};
+ modules['./program-decimal-field']={};
+ modules['../lib/custom-exercise-types']=customExercises;
  vm.runInNewContext(code,{exports,document:doc,sessionStorage:storage,setTimeout,clearTimeout,queueMicrotask,require:name=>modules[name]??{}});
  const preferences=session=>{cursor=0;return exports.useOptions(session,owner)};
  const options=session=>preferences(session).optionsForSet;
@@ -67,6 +73,25 @@ function setLine({effects=false,document:doc,storage,owner,useLoadUnit=()=> 'kg'
   }
   const rendered=rows.map(row=>{cursor=0;state.length=0;return nodes(row.type(row.props))});
   return {calls,rendered,rows};
+ };
+ // Run the independent editor and its weight input with stable hook slots.
+ render.plan=(props,field='weight')=>{
+  if(!modules['./program-decimal-field'].ProgramDecimalField){
+   const source=readFileSync(new URL('../components/program-decimal-field.tsx',import.meta.url),'utf8');
+   const fieldCode=ts.transpileModule(source,{compilerOptions:{jsx:ts.JsxEmit.ReactJSX,module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022}}).outputText;
+   react.useLayoutEffect=react.useEffect;
+   Object.assign(modules,{'./language-provider':modules['../components/language-provider'],
+    '../lib/program-decimal':programDecimals,'../lib/program-dose-display':doseDisplay,
+    '../lib/program-draft-navigation':draftNavigation});
+   vm.runInNewContext(fieldCode,{exports:modules['./program-decimal-field'],require:name=>modules[name]});
+  }
+  cursor=0;
+  const tree=nodes(exports.PlanEditor(props));
+  const editor=tree.find(n=>n.props?.field===field);
+  assert.ok(editor,'missing personal plan field '+field);
+  const input=nodes(editor.type(editor.props)).find(n=>n.props?.['data-program-decimal']===field);
+  render.flush();
+  return {input:input.props,form:tree.find(n=>n.type==='form').props,submit:tree.find(n=>n.props?.type==='submit').props};
  };
  render.options=options;render.preferences=preferences;
  render.flush=()=>{for(const fn of pendingEffects.splice(0))fn()};return render;
@@ -351,7 +376,7 @@ for(const scenario of ['confirmed','rejected','changed owner','changed session',
  });
 }
 
-for(const end of ['click','cancel','lost release'])test('draft acknowledged during a held press: '+end,async t=>{
+for(const end of ['click','cancel','lost release','touch before receipt','touch after receipt','touch without click'])test('draft acknowledged during a held press: '+end,async t=>{
  t.mock.timers.enable({apis:['setTimeout']});
  const item={...training.defaultPrescription('goblet'),name:'Synthetic squat',sets:1,results:[{done:false,weight:60,amount:10,actualRpe:6}]};
  const session={id:'held',items:[item],before:0,version:7};
@@ -368,8 +393,31 @@ for(const end of ['click','cancel','lost release'])test('draft acknowledged duri
  draw();t.mock.timers.tick(900);
  save().onPointerDown({isPrimary:true,button:0});
  assert.equal(typeof beforeDisplay,'function');
+ const touchUp=()=>{
+  save().onPointerUp({type:'pointerup',pointerType:'touch'});
+  save().onPointerLeave({type:'pointerleave',pointerType:'touch'});
+ };
+ if(end==='touch before receipt')touchUp();
  let released=false;
- const waiting=beforeDisplay().then(()=>{released=true;});
+ // Subscribe directly to the component VM's promise. Wrapping it in the
+ // host Promise would add thenable assimilation turns to this timing test.
+ const receipt=beforeDisplay();
+ assert.equal(typeof receipt?.then,'function','the receipt must wait for the pending gesture');
+ const waiting=receipt.then(()=>{released=true;});
+ if(end.startsWith('touch')){
+  if(end!=='touch before receipt')touchUp();
+  t.mock.timers.tick(250);await Promise.resolve();
+  assert.equal(released,false,'do not publish the receipt between touch release and native click');
+  assert.equal(save().disabled,false);
+  const clicked=end!=='touch without click';
+  if(clicked)save().onClick();
+  else t.mock.timers.tick(250);
+  await Promise.resolve();
+  assert.equal(released,true,'release on click or bounded fallback');
+  assert.equal(save().disabled,clicked);
+  assert.deepEqual(writes.map(x=>x.done),[false]);
+  return;
+ }
  t.mock.timers.tick(1150);await Promise.resolve();
  assert.equal(released,false,'keep the native button stable until release');
  if(end==='click'){save().onPointerUp();save().onClick();assert.equal(save().disabled,true);}
@@ -715,6 +763,40 @@ test('disconnect and unrelated pending writes never change a saved hold into a n
  assert.equal(summary().suggestion.weight,60);
  assert.equal(apply().props.disabled,false);
 });
+
+for(const language of ['he','en'])for(const mode of ['offline','alternate','alternate offline']){
+ test('saved automatic load after a source correction without a queued set: '+language+' '+mode,()=>{
+  const offline=mode.includes('offline'),alternate=mode.startsWith('alternate');
+  for(const variant of ['cleared','pain','corrected','compatible','manual','recorded']){
+   const item={...training.defaultPrescription('bench'),sets:2,occurrenceId:'a',targetRpe:8,name:'Bench',results:[
+    {done:true,weight:100,amount:8,actualRpe:variant==='cleared'?null:variant==='compatible'?6:10,painDuring:variant==='pain'?3:null},
+    {done:false,weight:105,amount:8,weightSource:variant==='manual'?'manual':'automatic',actualRpe:variant==='recorded'?8:null}]};
+   const other={...item,occurrenceId:'b',results:[{done:false,weight:55,amount:8},{done:false,weight:55,amount:8}]};
+   const active={id:'active',status:'active',version:2,items:alternate?[other,item]:[item],before:0};
+   const controller={auth:'ready',busy:false,offline,queuedSets:[],feed:{ownerId:'owner',active,history:[]},
+    patch:()=>assert.fail('reviewing the weight must not write')};
+   const render=setLine({language}),draw=()=>nodes(render({item,index:1,controller,hasOtherDraft:false,onDirty:()=>{}}));
+   const field=tree=>tree.find(n=>n.props?.['aria-label']?.startsWith('משקל בסט')).props.value;
+   const tree=draw(),notices=tree.filter(n=>n.props?.assessment);
+   assert.equal(field(tree),105);
+   if(['compatible','manual','recorded'].includes(variant)){
+    assert.equal(notices.length,0,variant);
+    continue;
+   }
+   assert.equal(notices.length,1,variant);
+   const {assessment,deviceOnly,onRefresh,disabled}=notices[0].props;
+   assert.equal(deviceOnly,offline);
+   assert.equal(assessment.state,'review');
+   assert.equal(assessment.recommendation,!offline&&variant==='corrected'?95:null);
+   if(assessment.recommendation!==null){
+    assert.equal(disabled,false);
+    onRefresh();
+    assert.equal(field(draw()),95);
+    assert.equal(item.results[1].weight,105);
+   }
+  }
+ });
+}
 
 for(const variant of ['correction','manual','pain','draft pain','stale','disabled','conflict','unrelated','recorded','invalid step','multiple edits','partial queue']){
  test('offline next load after queued RPE correction: '+variant,()=>{
@@ -1474,4 +1556,611 @@ test('only repetition sets with external total load offer or request automatic a
   assert.equal(writes[0].targetRpe,8);
   assert.equal(writes[0].actualRpe,6);
  }
+});
+
+for(const scale of ['rpe','rir'])test('two refreshes cannot confirm unfinished '+scale+' or lose a manual load and pain',async()=>{
+ const base={done:false,weight:105,weightSource:'automatic',amount:10,targetRpe:8,actualRpe:null,painDuring:0};
+ const item={...training.defaultPrescription('bench'),effortScale:scale,name:'Bench',sets:1,occurrenceId:'a',targetRpe:8,results:[base]};
+ const ctx={ownerId:'owner',sessionId:'s',exerciseId:item.exerciseId,occurrenceId:'a',setIndex:0};
+ const local={...base,weight:101.25,weightSource:'manual',amount:8,painDuring:4};
+ const recovered=drafts.makeWorkoutDraft(ctx,base,local,undefined,false,'both');
+ const writes=[],controller={auth:'ready',busy:false,offline:true,feed:{ownerId:'owner',active:{id:'s',items:[item],before:0},history:[]},
+  recoverSetDraft:()=>recovered,patch:async value=>{writes.push(value);return null;}};
+ const render=setLine({effects:true});
+ const draw=()=>{const controls=nodes(render({item,index:0,controller,hasOtherDraft:false,onDirty:()=>{}}));render.flush();return controls;};
+ const restore=field=>draw().find(n=>n.props?.['data-restore-effort']===field)?.props;
+ const submit=()=>draw().find(n=>n.props?.className?.startsWith('set-save')).props;
+ draw();await Promise.resolve();
+ assert.equal(submit().disabled,true);
+ // The server first matches two edits, then changes both scores and the load.
+ item.results[0]={...local,amount:10};
+ controller.offline=false;
+ draw();await Promise.resolve();
+ item.targetRpe=7;
+ item.results[0]={...base,weight:95,amount:7,actualRpe:9,targetRpe:7};
+ draw();await Promise.resolve();
+ assert.equal(submit().disabled,true);
+ assert.match(restore('target').children,new RegExp(scale+' '+effort.effortValue(7,scale),'i'));
+ restore('target').onClick();
+ assert.equal(submit().disabled,true);
+ assert.match(restore('actual').children,new RegExp(scale+' בפועל '+effort.effortValue(9,scale),'i'));
+ restore('actual').onClick();
+ assert.equal(submit().disabled,false);
+ assert.deepEqual(writes,[]);
+ await submit().onClick();
+ assert.equal(writes.length,1);
+ const {targetRpe,actualRpe,weight,weightSource,amount,painDuring,done}=writes[0];
+ assert.deepEqual([targetRpe,actualRpe,weight,weightSource,amount,painDuring,done],[7,9,101.25,'manual',8,4,true]);
+});
+
+for(const scale of ['rpe','rir'])for(const manual of [false,true])test('live '+scale+' decimal cannot replace a refreshed report, local weight '+manual,async()=>{
+ const base={done:false,weight:105,weightSource:'automatic',amount:8,actualRpe:null};
+ const item={...training.defaultPrescription('bench'),effortScale:scale,name:'Bench',sets:1,occurrenceId:'a',targetRpe:8,results:[base]};
+ const writes=[],controller={auth:'ready',busy:false,offline:true,feed:{ownerId:'owner',active:{id:'s',items:[item],before:0},history:[]},
+  patch:async value=>{writes.push(value);return null;}};
+ const render=setLine(),draw=()=>nodes(render({item,index:0,controller,hasOtherDraft:false,onDirty:()=>{}}));
+ const field=target=>draw().find(n=>n.props?.slider&&!!n.props.target===target).props;
+ const submit=()=>draw().find(n=>n.props?.className?.startsWith('set-save')).props;
+ if(manual)draw().find(n=>n.props?.['aria-label']?.startsWith('משקל בסט')).props.onChange({target:{value:'101.25'}});
+ const prefix=scale==='rpe'?'6.':'4,';
+ for(const target of [true,false]){
+  field(target).entry.edit(prefix[0]);
+  field(target).entry.edit(prefix);
+  assert.equal(field(target).entry.value,prefix);
+  assert.equal(submit().disabled,true);
+ }
+ item.results[0]={...base,weight:95,weightSource:'manual',amount:7,actualRpe:9,done:true};
+ controller.offline=false;
+ assert.equal(field(false).entry.value,'');
+ assert.equal(field(true).disabled,true);
+ assert.equal(submit().disabled,true);
+ // The unchanged target is now locked. It must still be possible to restore it.
+ draw().find(n=>n.props?.['data-restore-effort']==='target').props.onClick();
+ assert.equal(submit().disabled,true);
+ field(false).entry.edit(scale==='rpe'?'6.5':'3,5');
+ assert.equal(submit().disabled,false);
+ assert.deepEqual(writes,[]);
+ await submit().onClick();
+ assert.equal(writes.length,1);
+ const {targetRpe,actualRpe,weight,weightSource,amount,done}=writes[0];
+ assert.deepEqual([targetRpe,actualRpe,weight,weightSource,amount,done],[8,6.5,manual?101.25:95,'manual',7,true]);
+});
+
+for(const [scale,language,manual] of [['rpe','he',false],['rir','en',true]]){
+ test('competing '+scale+' corrections at identical weight and reps require one manual save, '+language,async t=>{
+  const f=platform(t);await f.connect();
+  const owner=client.userId;
+  await f.training.savePlan(owner,{...training.defaultPrescription('bench'),sets:2,reps:8,weight:100,targetRpe:8,effortScale:scale});
+  let active=await f.training.start(owner,{requestId:randomUUID(),before:0});
+  const patch=async fields=>active=await f.training.patch(owner,{id:active.id,version:active.version,action:'set',exerciseId:'bench',amount:8,...fields});
+  const first={setIndex:0,weight:100,done:true,autoNextLoad:true,step:0};
+  await patch({...first,actualRpe:8});
+  if(manual)await patch({setIndex:1,weight:96.375,weightSource:'manual',done:false});
+  t.mock.timers.enable({apis:['setTimeout']});
+  const writes=[],controller={auth:'ready',busy:false,offline:true,feed:{ownerId:owner,active,history:[]},
+   patch:async p=>{writes.push(p);return patch(p);}};
+  const render=setLine({effects:true,language});
+  const draw=()=>{
+   controller.feed.active=active;
+   const controls=nodes(render({item:active.items[0],index:0,controller,hasOtherDraft:false,onDirty:()=>{}}));
+   render.flush();return controls;
+  };
+  draw().find(n=>n.props?.className==='set-edit').props.onClick();
+  const actual=()=>draw().find(n=>n.props?.slider&&!n.props.target).props.entry;
+  actual().select(6);
+  assert.equal(actual().value,scale==='rir'?'4':'6');
+  // Refresh before the local draft cache is available. The remote correction
+  // is the only change to this set, so weight and rep checks alone miss it.
+  await patch({...first,actualRpe:9});
+  const version=active.version;
+  controller.offline=false;
+  draw();
+  const notice=label(draw().find(n=>n.props?.className==='unsaved-note'));
+  assert.match(notice,language==='he'?/הסט השתנה בשרת.*RPE 9/:/set changed on the server.*RIR 1/);
+  assert.equal(actual().value,scale==='rir'?'4':'6');
+  t.mock.timers.tick(1500);
+  assert.equal(writes.length,0);
+  assert.equal(active.items[0].results[1].weight,manual?96.375:97.5);
+  await draw().find(n=>n.props?.className?.startsWith('set-save')).props.onClick();
+  assert.equal(writes.length,1);
+  const saved=(await f.training.feed(owner)).active;
+  assert.equal(saved.version,version+1);
+  const [source,next]=saved.items[0].results;
+  assert.deepEqual([source.actualRpe,source.weight,source.amount,saved.items[0].targetRpe],[6,100,8,8]);
+  assert.deepEqual([next.weight,next.weightSource],[manual?96.375:105,manual?'manual':'automatic']);
+ });
+}
+
+for(const [local,remote] of [[null,9],[6,null],[6,9],[6,6]]){
+ test('open set refresh with local effort '+local+' and saved effort '+remote+' does not overwrite the report',t=>{
+  t.mock.timers.enable({apis:['setTimeout']});
+  const base={done:false,weight:100,amount:8,actualRpe:8};
+  const item={...training.defaultPrescription('bench'),sets:1,targetRpe:8,name:'Bench',results:[base]};
+  const writes=[],controller={auth:'ready',busy:false,feed:{ownerId:'owner',active:{id:'s',items:[item],before:0},history:[]},
+   patch:async p=>{writes.push(p);return null;}};
+  const render=setLine({effects:true});
+  const draw=()=>{const controls=nodes(render({item,index:0,controller,hasOtherDraft:false,onDirty:()=>{}}));render.flush();return controls;};
+  const actual=()=>draw().find(n=>n.props?.slider&&!n.props.target).props.entry;
+  actual().select(local);
+  draw();
+  item.results[0]={...base,actualRpe:remote};
+  draw();
+  assert.equal(actual().value,String(local??''));
+  assert.equal(draw().some(n=>n.props?.className==='unsaved-note'),local!==remote);
+  t.mock.timers.tick(1500);
+  assert.deepEqual(writes,[]);
+ });
+}
+
+for(const [done,language] of [[false,'he'],[true,'en']]){
+ test('different manual weights survive reconnect until explicit confirmation, '+language,async t=>{
+  const f=platform(t);await f.connect();
+  const owner=client.userId;
+  await f.training.savePlan(owner,{...training.defaultPrescription('bench'),sets:2,reps:8,weight:100,targetRpe:8});
+  let active=await f.training.start(owner,{requestId:randomUUID(),before:0});
+  const patch=async fields=>active=await f.training.patch(owner,{id:active.id,version:active.version,action:'set',exerciseId:'bench',amount:8,...fields});
+  const first={setIndex:0,weightSource:'manual',done,actualRpe:done?8:null};
+  await patch({...first,weight:100});
+  await patch({setIndex:1,weight:92.5,weightSource:'manual',done:false});
+  t.mock.timers.enable({apis:['setTimeout']});
+  const writes=[],controller={auth:'ready',busy:false,offline:true,feed:{ownerId:owner,active,history:[]},
+   patch:async p=>{writes.push(p);return patch(p);}};
+  const render=setLine({effects:true,language});
+  const draw=()=>{
+   controller.feed.active=active;
+   const controls=nodes(render({item:active.items[0],index:0,controller,hasOtherDraft:false,onDirty:()=>{}}));
+   render.flush();return controls;
+  };
+  if(done)draw().find(n=>n.props?.className==='set-edit').props.onClick();
+  const weight=()=>draw().find(n=>n.props?.['aria-label']?.startsWith('משקל בסט')).props;
+  weight().onChange({target:{value:'101.25'}});
+  weight().onBlur();
+  await patch({...first,weight:96.375});
+  controller.offline=false;
+  draw();
+  const notice=()=>label(draw().find(n=>n.props?.className==='unsaved-note'));
+  assert.match(notice(),language==='he'?/הסט השתנה בשרת.*96\.375 kg × 8 חזרות/:/set changed on the server.*96\.375 kg × 8 reps/);
+  assert.equal(weight().value,101.25);
+  t.mock.timers.tick(1500);
+  assert.equal(writes.length,0);
+  // A second refresh may add a new effort. Accept it without giving
+  // the local weight edit ownership of the old effort.
+  await patch({...first,weight:96.375,actualRpe:9});
+  const version=active.version;
+  draw();
+  assert.match(notice(),/RPE 9/);
+  assert.equal(weight().value,101.25);
+  t.mock.timers.tick(1500);
+  assert.equal(writes.length,0);
+  assert.equal((await f.training.feed(owner)).active.items[0].results[0].weight,96.375);
+  await draw().find(n=>n.props?.className?.startsWith('set-save')).props.onClick();
+  assert.equal(writes.length,1);
+  const saved=(await f.training.feed(owner)).active;
+  assert.equal(saved.version,version+1);
+  const [source,next]=saved.items[0].results;
+  assert.deepEqual([source.weight,source.weightSource,source.amount,source.actualRpe,source.done],[101.25,'manual',8,9,true]);
+  assert.deepEqual([next.weight,next.weightSource],[92.5,'manual']);
+ });
+}
+
+for(const [scenario,remote,expectedWrites] of [
+ ['competing count',{amount:9},0],['new effort',{actualRpe:9},0],
+ ['matching count',{amount:7},0],['only pain changed',{painDuring:3},1]
+]){
+ test('a local rep edit after refresh with '+scenario,t=>{
+  t.mock.timers.enable({apis:['setTimeout']});
+  const base={done:true,weight:100,amount:8,actualRpe:8,weightSource:'manual'};
+  const item={...training.defaultPrescription('bench'),sets:1,targetRpe:8,name:'Bench',results:[base]};
+  const writes=[],controller={auth:'ready',busy:false,feed:{ownerId:'owner',active:{id:'s',items:[item],before:0},history:[]},
+   patch:async p=>{writes.push(p);return null;}};
+  const render=setLine({effects:true});
+  const draw=()=>{const controls=nodes(render({item,index:0,controller,hasOtherDraft:false,onDirty:()=>{}}));render.flush();return controls;};
+  draw().find(n=>n.props?.className==='set-edit').props.onClick();
+  draw().find(n=>n.props?.labelEn==='Reps set 1 slider').props.onChange(7);
+  draw();
+  item.results[0]={...base,...remote};
+  draw();
+  const controls=draw();
+  assert.equal(controls.find(n=>n.props?.labelEn==='Reps set 1 slider').props.value,7);
+  const notice=label(controls.find(n=>n.props?.className==='unsaved-note'));
+  if(scenario==='matching count')assert.equal(notice,'');
+  else if(!expectedWrites)assert.match(notice,/הסט השתנה בשרת/);
+  t.mock.timers.tick(1500);
+  assert.equal(writes.length,expectedWrites);
+  if(expectedWrites)assert.deepEqual([writes[0].amount,writes[0].painDuring],[7,3]);
+ });
+}
+
+for(const [language,initial,local,remote] of [
+ ['he',2,null,7],['en',null,0,6],['he',4,3,null],['en',2,5,0],['he',1,5,5]
+]){
+ test('concurrent pain reports before draft recovery, '+language+' '+local+' vs '+remote,async t=>{
+  const f=platform(t);await f.connect();
+  const owner=client.userId;
+  await f.training.savePlan(owner,{...training.defaultPrescription('bench'),sets:2,reps:8,weight:100,targetRpe:8});
+  let active=await f.training.start(owner,{requestId:randomUUID(),before:0});
+  const patch=async fields=>active=await f.training.patch(owner,{id:active.id,version:active.version,action:'set',exerciseId:'bench',amount:8,...fields});
+  const first={setIndex:0,weight:100,weightSource:'manual',actualRpe:8,done:true};
+  await patch({...first,painDuring:initial});
+  await patch({setIndex:1,weight:92.5,weightSource:'manual',done:false});
+  t.mock.timers.enable({apis:['setTimeout']});
+  const writes=[],controller={auth:'ready',busy:false,feed:{ownerId:owner,active,history:[]},
+   patch:async p=>{writes.push(p);return patch(p);}};
+  const render=setLine({effects:true,language});
+  const draw=()=>{
+   controller.feed.active=active;
+   const controls=nodes(render({item:active.items[0],index:0,controller,hasOtherDraft:false,onDirty:()=>{}}));
+   render.flush();return controls;
+  };
+  draw().find(n=>n.props?.className==='set-edit').props.onClick();
+  const pain=()=>draw().find(n=>n.props?.label?.startsWith('כאב במהלך סט')).props;
+  pain().onChange(String(local??'none'));
+  draw();
+  await patch({...first,painDuring:remote});
+  draw();
+  const notice=()=>label(draw().find(n=>n.props?.className==='unsaved-note'));
+  t.mock.timers.tick(1500);
+  assert.equal(writes.length,0);
+  assert.equal((await f.training.feed(owner)).active.items[0].results[0].painDuring??null,remote);
+  if(local===remote){assert.equal(notice(),'');return;}
+  assert.ok(notice().includes(language==='he'?'כאב שנשמר '+(remote??'לא דווח'):'Saved pain '+remote));
+  // The pending choice must survive another device correcting just effort.
+  await patch({...first,painDuring:remote,actualRpe:9});
+  draw();
+  assert.equal(pain().value,String(local??'none'));
+  assert.match(notice(),/RPE 9/);
+  t.mock.timers.tick(1500);
+  assert.equal(writes.length,0);
+  await draw().find(n=>n.props?.className?.startsWith('set-save')).props.onClick();
+  assert.equal(writes.length,1);
+  const [saved,next]=(await f.training.feed(owner)).active.items[0].results;
+  assert.deepEqual([saved.painDuring??null,saved.actualRpe,next.weight,next.weightSource],[local,9,92.5,'manual']);
+ });
+}
+
+for(const [remote,scale] of [[9,'rpe'],[9,'rir'],[7,'rpe']]){
+ test('refresh of an open set while editing its target, '+scale+' remote RPE '+remote,t=>{
+  t.mock.timers.enable({apis:['setTimeout']});
+  const base={done:false,weight:100,amount:8,actualRpe:null,weightSource:'manual'};
+  const item={...training.defaultPrescription('bench'),sets:1,targetRpe:8,effortScale:scale,name:'Bench',results:[base]};
+  const writes=[],controller={auth:'ready',busy:false,feed:{ownerId:'owner',active:{id:'s',items:[item],before:0},history:[]},
+   patch:async p=>{writes.push(p);return null;}};
+  const render=setLine({effects:true,language:'en'});
+  const draw=()=>{const controls=nodes(render({item,index:0,controller,hasOtherDraft:false,onDirty:()=>{}}));render.flush();return controls;};
+  const target=()=>draw().find(n=>n.props?.slider&&n.props.target).props;
+  assert.ok(!target().disabled);
+  target().entry.select(7);
+  draw();
+  item.targetRpes=[remote];
+  draw();
+  assert.equal(target().value,7);
+  const notice=label(draw().find(n=>n.props?.className==='unsaved-note'));
+  if(remote===7)assert.equal(notice,'');
+  else assert.match(notice,scale==='rir'?/Saved target RIR 1/:/Saved target RPE 9/);
+  t.mock.timers.tick(1500);
+  assert.equal(writes.length,0);
+ });
+}
+
+for(const language of ['he','en'])for(const done of [false,true]){
+ test('offline effort entry describes the available save action, '+language+' completed='+done,async t=>{
+  t.mock.timers.enable({apis:['setTimeout']});
+  const base={done,weight:58,weightSource:'manual',actualRpe:done?6:null,amount:10};
+  const item={...training.defaultPrescription('bench'),sets:1,targetRpe:8,name:'Bench',results:[base]};
+  const writes=[],controller={auth:'ready',busy:false,offline:true,feed:{ownerId:'owner',active:{id:'s',items:[item],before:0},history:[]},
+   patch:async p=>{writes.push(p);return null;}};
+  const render=setLine({effects:true,language});
+  const draw=()=>{const controls=nodes(render({item,index:0,controller,hasOtherDraft:false,onDirty:()=>{}}));render.flush();return controls;};
+  if(done)draw().find(n=>n.props?.className==='set-edit').props.onClick();
+  draw().find(n=>n.props?.slider&&!n.props.target).props.entry.select(9);
+  const controls=draw();
+  const notice=label(controls.find(n=>n.props?.className==='unsaved-note'));
+  const button=controls.find(n=>n.props?.className?.startsWith('set-save'));
+  assert.match(notice,language==='he'?(done?/שמירת שינוי/:/סיום סט/):(done?/Save the change/:/Finish the set/));
+  assert.equal(button.props.disabled,false);
+  t.mock.timers.tick(1500);
+  assert.equal(writes.length,0);
+  await button.props.onClick();
+  assert.deepEqual(writes.map(p=>[p.done,p.actualRpe,p.targetRpe,p.weight]),[[true,9,8,58]]);
+ });
+}
+
+for(const language of ['he','en'])for(const offline of [false,true]){
+ test('cleared load requires re-entry before saving, '+language+' offline='+offline,async t=>{
+  t.mock.timers.enable({apis:['setTimeout']});
+  const item={...training.defaultPrescription('goblet'),name:'Synthetic squat',sets:1,targetRpe:8,
+   results:[{done:false,weight:58,weightSource:'automatic',amount:8,actualRpe:null}]};
+  const writes=[],controller={busy:false,auth:'ready',offline,feed:{active:{id:'clear-load',items:[item],before:0},history:[]},
+   patch:async p=>{writes.push(p);return null;}};
+  const render=setLine({language,effects:true});
+  const draw=()=>{const tree=nodes(render({item,index:0,controller,hasOtherDraft:false,onDirty:()=>{}}));render.flush();return tree;};
+  const field=()=>draw().find(n=>n.props?.['aria-label']?.startsWith('משקל בסט')).props;
+  const save=()=>draw().find(n=>n.props?.className?.startsWith('set-save')).props;
+  field().onChange({target:{value:''}});
+  assert.equal(field()['aria-invalid'],false);
+  field().onBlur();
+  assert.equal(field().value,'');
+  assert.equal(field()['aria-invalid'],true);
+  const errorId=field()['aria-describedby'];
+  assert.match(errorId,/-weight-error$/);
+  assert.match(label(draw().find(n=>n.props?.id===errorId)),language==='he'?/הזינו 0/:/Use 0/);
+  assert.match(label(draw().find(n=>n.props?.className==='unsaved-note')),language==='he'?/להשלים את המשקל/:/Complete the weight/);
+  assert.equal(save().disabled,true);
+  await save().onClick();
+  t.mock.timers.tick(1500);
+  assert.equal(writes.length,0);
+  field().onChange({target:{value:'0'}});
+  assert.equal(field()['aria-invalid'],false);
+  assert.equal(field()['aria-describedby'],undefined);
+  assert.equal(save().disabled,false);
+  await save().onClick();
+  assert.deepEqual(writes.map(p=>[p.done,p.weight,p.weightSource]),[[true,0,'manual']]);
+ });
+}
+
+for(const language of ['he','en'])for(const weight of [0,60]){
+ test('unspecified plan load needs a choice before completion, '+language+' kg='+weight,async t=>{
+  const f=platform(t),owner=client.userId;
+  await f.connect();
+  await f.training.savePlan(owner,{...training.defaultPrescription('goblet'),sets:2,reps:8,weight:0,weightUnspecified:true,targetRpe:8});
+  const session=await f.training.start(owner,{requestId:randomUUID(),before:0});
+  const item=session.items[0];
+  assert.equal(item.prescription.weightUnspecified,true);
+  assert.equal(item.prescription.weight,0);
+  assert.deepEqual(item.results.map(r=>r.weight),[null,null]);
+  const writes=[],controller={busy:false,auth:'ready',feed:{active:session,history:[]},
+   patch:async p=>{writes.push(p);return f.training.patch(owner,{id:session.id,version:session.version,...p});}};
+  const render=setLine({language});
+  const draw=()=>nodes(render({item,index:0,controller,hasOtherDraft:false,onDirty:()=>{}}));
+  const field=()=>draw().find(n=>n.props?.['aria-label']?.startsWith('משקל בסט')).props;
+  const save=()=>draw().find(n=>n.props?.className?.startsWith('set-save')).props;
+  assert.equal(field().value,'');
+  assert.equal(field()['aria-invalid'],false);
+  const hintId=field()['aria-describedby'];
+  assert.ok(hintId);
+  const hint=draw().find(n=>n.props?.id===hintId);
+  assert.equal(hint.props.role,undefined);
+  assert.match(label(hint),language==='he'?/הזינו 0/:/Use 0/);
+  assert.equal(save().disabled,true);
+  await save().onClick();
+  assert.equal(writes.length,0);
+  field().onChange({target:{value:String(weight)}});
+  draw().find(n=>n.props?.ariaLabel?.startsWith('RPE בסט')).props.onChange(6);
+  assert.equal(field()['aria-describedby'],undefined);
+  assert.equal(save().disabled,false);
+  await save().onClick();
+  assert.equal(writes.length,1);
+  const active=(await f.training.feed(owner)).active;
+  const [first,next]=active.items[0].results;
+  assert.deepEqual([first.done,first.weight,first.weightSource,first.actualRpe],[true,weight,'manual',6]);
+  assert.equal(training.targetRpeForSet(active.items[0],0),8);
+  assert.deepEqual([next.done,next.weight,next.weightSource],[false,weight===0?null:63,weight===0?undefined:'automatic']);
+  const queued=sync.prepareQueuedSet(owner,session,writes[0]);
+  assert.ok(sync.validQueuedSet(queued));
+  assert.equal(sync.matchQueuedSet(queued,owner,session),'pending');
+  assert.equal(sync.matchQueuedSet(queued,owner,active),'acknowledged');
+ });
+}
+
+test('explicit zero in the plan is still a valid starting load',async t=>{
+ const f=platform(t),owner=client.userId;
+ await f.connect();
+ await f.training.savePlan(owner,{...training.defaultPrescription('goblet'),sets:2,weight:0,weightUnspecified:false});
+ const session=await f.training.start(owner,{requestId:randomUUID(),before:0});
+ assert.deepEqual(session.items[0].results.map(r=>r.weight),[0,0]);
+});
+
+for(const language of ['he','en'])test('personal plan opening weight survives save and workout start in '+language,async t=>{
+ const f=platform(t),owner=client.userId;
+ await f.connect();
+ const base={...training.defaultPrescription('bench'),sets:2,targetRpe:8,targetRpes:[7,8]};
+ await f.training.savePlan(owner,{...base,occurrenceId:'first',weight:55});
+ const item=await f.training.savePlan(owner,{...base,occurrenceId:'second',weight:units.toKg(45,'lb'),
+  load:{sourceUnit:'lb',sourceValue:45,basis:'per-side'}});
+ let closed=false,writes=0;
+ const controller={busy:false,savePlan:async p=>{writes++;return f.training.savePlan(owner,p)}};
+ const render=setLine({language,effects:true});
+ const draw=()=>render.plan({item,controller,onClose:()=>{closed=true}});
+ const change=value=>draw().input.onChange({target:{value}});
+ const submit=()=>draw().form.onSubmit({preventDefault(){}});
+ assert.equal(draw().input.inputMode,'decimal');
+ assert.equal(draw().input.value,item.weight);
+ change('1,000');
+ draw().input.onBlur();
+ assert.equal(draw().input['aria-invalid'],true);
+ assert.equal(draw().submit.disabled,true);
+ await submit();
+ assert.equal(writes,0);
+ change('20,5');
+ draw().input.onKeyDown({key:'Enter',nativeEvent:{},preventDefault(){}});
+ assert.equal(draw().input.value,20.5);
+ assert.equal(draw().submit.disabled,false);
+ await submit();
+ assert.equal(closed,true);
+ assert.equal(writes,1);
+ const plan=await f.training.getPlan(owner);
+ assert.equal(plan.find(i=>i.occurrenceId==='first').weight,55);
+ const saved=plan.find(i=>i.occurrenceId==='second');
+ assert.deepEqual(saved.targetRpes,[7,8]);
+ assert.deepEqual(saved.load,{sourceUnit:'lb',basis:'per-side',sourceValue:units.fromKg(20.5,'lb')});
+ const session=await f.training.start(owner,{requestId:randomUUID(),before:0});
+ assert.deepEqual(session.items.find(i=>i.occurrenceId==='second').results.map(r=>r.weight),[20.5,20.5]);
+});
+
+for(const [language,effortScale,manual] of [['he','rpe',false],['en','rir',true]]){
+ test('clearing a personal '+effortScale+' goal lets the first workout target guide later sets in '+language,async t=>{
+  const f=platform(t),owner=client.userId;
+  await f.connect();
+  const item=await f.training.savePlan(owner,{...training.defaultPrescription('bench'),sets:2,reps:8,weight:100,
+   effortScale,targetRpe:7,targetRpes:[7,7]});
+  const controller={busy:false,savePlan:p=>f.training.savePlan(owner,JSON.parse(JSON.stringify(p)))};
+  const render=setLine({language,effects:true});
+  const draw=()=>render.plan({item,controller,onClose:()=>{}},'target');
+  draw().input.onChange({target:{value:''}});
+  draw().input.onBlur();
+  assert.equal(draw().input.value,'');
+  await draw().form.onSubmit({preventDefault(){}});
+  const [saved]=await f.training.getPlan(owner);
+  assert.equal(saved.targetRpe,null);
+  assert.equal(saved.targetRpes,undefined);
+  let session=await f.training.start(owner,{requestId:randomUUID(),before:0});
+  const row=session.items[0];
+  const action={action:'set',exerciseId:'bench',occurrenceId:row.occurrenceId,setIndex:0,amount:8,weight:100,
+   targetRpe:8,actualRpe:6,done:true,autoNextLoad:true,step:0};
+  assert.equal(loads.previewNextSetLoad(row,0,session,action,0).weight,105);
+  const queued=sync.prepareQueuedSet(owner,session,action);
+  const offline=sync.localWorkoutView(session,owner,[queued]);
+  assert.equal(training.targetRpeForSet(offline.items[0],1),8);
+  assert.equal(training.targetRpeForSet(row,1),null);
+  const patch=async fields=>session=await f.training.patch(owner,{id:session.id,version:session.version,...action,...fields});
+  await patch({});
+  assert.equal(training.targetRpeForSet(session.items[0],1),8);
+  assert.equal(session.items[0].results[1].weight,105);
+  if(manual)await patch({setIndex:1,weight:101.25,weightSource:'manual',done:false,actualRpe:null,autoNextLoad:false});
+  await patch({actualRpe:9});
+  assert.equal(session.items[0].results[1].weight,manual?101.25:97.5);
+ });
+}
+
+test('editing personal weight preserves a deliberate blank second target',async t=>{
+ const f=platform(t),owner=client.userId;
+ await f.connect();
+ const item=await f.training.savePlan(owner,{...training.defaultPrescription('bench'),sets:2,reps:8,weight:90,
+  targetRpe:8,targetRpes:[8,null]});
+ const controller={busy:false,savePlan:p=>f.training.savePlan(owner,p)};
+ const render=setLine({effects:true});
+ const draw=()=>render.plan({item,controller,onClose:()=>{}});
+ draw().input.onChange({target:{value:'100'}});
+ draw().input.onBlur();
+ assert.equal(draw().input.value,100);
+ await draw().form.onSubmit({preventDefault(){}});
+ const session=await f.training.start(owner,{requestId:randomUUID(),before:0});
+ assert.deepEqual(session.items[0].targetRpes,[8,null]);
+ assert.equal(session.items[0].weight,100);
+});
+
+for(const [raw,expected] of [['',null],['0',0]])test('personal plan opening weight on blur '+JSON.stringify(raw),async t=>{
+ const f=platform(t),owner=client.userId;
+ await f.connect();
+ const item=await f.training.savePlan(owner,{...training.defaultPrescription('goblet'),weight:35});
+ const controller={busy:false,savePlan:p=>f.training.savePlan(owner,p)};
+ const render=setLine({effects:true});
+ const draw=()=>render.plan({item,controller,onClose:()=>{}});
+ draw().input.onChange({target:{value:raw}});
+ draw().input.onBlur();
+ assert.equal(draw().input.value,expected??'');
+ await draw().form.onSubmit({preventDefault(){}});
+ const session=await f.training.start(owner,{requestId:randomUUID(),before:0});
+ assert.equal(session.items[0].results[0].weight,expected);
+});
+
+for(const language of ['he','en']){
+ test('timed previous sets show reported weight, basis, duration and effort in '+language,()=>{
+  const english=language==='en';
+  let displayUnit='kg';
+  const render=setLine({language,useLoadUnit:()=>displayUnit});
+  for(const [unit,amount,weight,expected] of [
+   ['seconds',30,12.5,english?'12.5 kg per side · 30 seconds · RIR 0':'12.5 kg לכל צד · 30 שניות · RIR 0'],
+   ['minutes',1,12,english?'12 kg per side · 1 minute · RIR 0':'12 kg לכל צד · 1 דקה · RIR 0'],
+   ['seconds',null,10,english?'10 kg per side · Duration not reported · RIR 0':'10 kg לכל צד · משך הזמן לא דווח · RIR 0'],
+   ['minutes',2,0,english?'0 kg per side · 2 minutes · RIR 0':'0 kg לכל צד · 2 דקות · RIR 0'],
+   ['seconds',45,units.toKg(25,'lb'),english?'25 lb per side · 45 seconds · RIR 0':'25 lb לכל צד · 45 שניות · RIR 0']
+  ]){
+   displayUnit=amount===45?'lb':'kg';
+   const item={...training.defaultPrescription('suitcase-carry'),unit,effortScale:'rir',name:'Carry',
+    sets:1,occurrenceId:'carry',load:{sourceUnit:'kg',sourceValue:0,basis:'per-side'},
+    results:[{done:false,amount:25,weight:0}]};
+   const row=previousReport(render,item,{amount,weight,actualRpe:10,done:true});
+   assert.equal(label(row.find(n=>n.type==='bdi')),expected);
+  }
+ });
+
+ test('partial previous reports keep known fields without borrowing older values in '+language,()=>{
+  const english=language==='en',render=setLine({language});
+  const item={...training.defaultPrescription('bench'),name:'Bench',sets:1,occurrenceId:'bench',
+   weight:50,targetRpe:8,results:[{done:false,amount:10,weight:50}]};
+  for(const [amount,weight,actualRpe,expected] of [
+   [8,null,7,english?'8 reps · Weight not reported · RPE 7':'8 חזרות · המשקל לא דווח · RPE 7'],
+   [null,57.5,null,english?'57.5 kg · Reps not reported':'57.5 kg · מספר החזרות לא דווח'],
+   [null,null,9,'RPE 9'],
+   [8,0,null,'0 kg × 8'],
+   [8,60,7,'60 kg × 8 · RPE 7'],
+  ]){
+   const row=previousReport(render,item,{amount,weight,actualRpe,done:true});
+   assert.equal(label(row.find(n=>n.type==='bdi')),expected);
+  }
+  assert.deepEqual(previousReport(render,item,{done:true,weight:null,amount:null,actualRpe:null}),[]);
+  assert.deepEqual(previousReport(render,item,{done:false,weight:55,amount:8,actualRpe:6}),[]);
+ });
+}
+
+function previousReport(render,item,result){
+ const active={id:'current',planMode:'self',programId:null,status:'active',before:0,
+  startedAt:'2026-12-10T10:00:00Z',items:[item]};
+ const past=(date,set)=>({...active,id:date,status:'completed',retrospective:{date},
+  items:[{...item,results:[set]}]});
+ const history=[past('2026-12-08',{done:true,weight:99,amount:12,actualRpe:6}),past('2026-12-09',result)];
+ const controller={busy:false,feed:{active,history},patch:()=>assert.fail('read-only history')};
+ const snapshot=structuredClone(controller.feed);
+ const tree=nodes(render({item,index:0,controller,hasOtherDraft:false,onDirty:()=>{}}));
+ assert.deepEqual(controller.feed,snapshot);
+ return nodes(tree.find(n=>n.props?.className==='set-previous-performance'));
+}
+
+for(const [language,effortScale,manual] of [['he','rpe',false],['en','rir',true]]){
+ test('offline first goal on set two previews corrections and survives replay in '+language,async t=>{
+  const f=platform(t),owner=client.userId;
+  await f.connect();
+  await f.training.savePlan(owner,{...training.defaultPrescription('bench'),sets:3,reps:8,weight:100,effortScale,targetRpe:null});
+  let active=await f.training.start(owner,{requestId:randomUUID(),before:0});
+  const base={action:'set',exerciseId:'bench',occurrenceId:active.items[0].occurrenceId,amount:8,targetRpe:null};
+  if(manual)active=await f.training.patch(owner,{...base,id:active.id,version:active.version,setIndex:2,
+   weight:96.375,weightSource:'manual',done:false,actualRpe:null});
+  const queue=[sync.prepareQueuedSet(owner,active,{...base,setIndex:0,weight:100,actualRpe:7,done:true,autoNextLoad:true,step:0})];
+  const projected=sync.localWorkoutView(active,owner,queue),item=projected.items[0];
+  const controller={auth:'ready',busy:false,offline:true,queuedSets:queue,feed:{active,ownerId:owner,history:[]},
+   patch:async action=>{
+    queue.push(sync.prepareQueuedSet(owner,active,action,queue));
+    return sync.localWorkoutView(active,owner,queue);
+   }};
+  const render=setLine({language});
+  const draw=()=>nodes(render({active:projected,item,index:1,controller,hasOtherDraft:false,onDirty:()=>{}}));
+  const effort=target=>draw().find(n=>n.props?.slider&&!!n.props.target===target).props.entry;
+  const preview=()=>draw().find(n=>n.props?.suggestion).props.suggestion.weight;
+  effort(true).select(8);
+  effort(false).select(6);
+  assert.equal(preview(),105);
+  effort(false).select(9);
+  assert.equal(preview(),97.5);
+  assert.equal(effort(false).value,effortScale==='rir'?'1':'9');
+  assert.equal(queue.length,1);
+  assert.equal(training.targetRpeForSet(item,2),null);
+  assert.equal(item.results[2].weight,manual?96.375:100);
+  await draw().find(n=>n.props?.className?.startsWith('set-save')).props.onClick();
+  assert.equal(queue.length,2);
+  assert.deepEqual(sync.localWorkoutView(active,owner,queue).items[0].targetRpes,[null,8,8]);
+  let writes=0,session=active;
+  const replay=()=>sync.reconcileWorkoutQueue(owner,session,[],queue,async payload=>{
+   writes++;return session=await f.training.patch(owner,payload);
+  },async()=>true);
+  assert.equal((await replay()).remaining.length,0);
+  assert.equal((await replay()).remaining.length,0);
+  const stored=(await f.training.feed(owner)).active,row=stored.items[0];
+  assert.deepEqual([writes,stored.version,stored.completedSets],[2,active.version+2,2]);
+  assert.deepEqual(row.targetRpes,[null,8,8]);
+  assert.equal(row.results[1].actualRpe,9);
+  assert.equal(row.results[2].weight,manual?96.375:97.5);
+  assert.equal(row.results[2].weightSource,manual?'manual':'automatic');
+ });
+}
+
+test('explicit blank per-set goals stay blank after an offline report',()=>{
+ const item={...training.defaultPrescription('bench'),occurrenceId:'a',sets:3,targetRpe:null,targetRpes:[null,null,null],
+  results:Array.from({length:3},()=>({weight:100,amount:8,done:false,actualRpe:null}))};
+ const active={id:'active',status:'active',version:1,items:[item],before:0};
+ const first=sync.prepareQueuedSet('owner',active,{action:'set',exerciseId:'bench',occurrenceId:'a',
+  setIndex:0,weight:100,amount:8,actualRpe:7,done:true,targetRpe:null});
+ const view=sync.localWorkoutView(active,'owner',[first]);
+ const draft={weight:100,amount:8,actualRpe:6,done:false,targetRpe:8};
+ assert.equal(loads.previewNextSetLoad(view.items[0],1,view,draft,0).weight,null);
 });

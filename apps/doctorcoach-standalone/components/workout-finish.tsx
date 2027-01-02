@@ -13,6 +13,7 @@ import {workoutFinishSummary,workoutMetricDifference} from '../lib/workout-finis
 import {durationLabel,type TrainingSession} from '../lib/training';
 import type {TrainingController} from '../hooks/use-training';
 import {VideoWorkspace} from './video-workspace';
+import {cardioProgressLabel,workoutProgress} from '../lib/workout-progress';
 import {CardioResultSummary} from './cardio-player';
 const number=(n:number)=>new Intl.NumberFormat('he-IL',{maximumFractionDigits:1}).format(n);
 import {Trophy,TrendingUp} from 'lucide-react';
@@ -43,7 +44,26 @@ export function WorkoutFinishSummary({session,history}:{session:TrainingSession;
  const duration=session.retrospective
   ? recordedWorkoutDuration(session,language)
   : durationLabel(session.startedAt,session.finishedAt??new Date().toISOString(),language);
- return <Localize><div className="finish-summary">{summary.cardio.completed>0&&<><p>{summary.cardio.completed} פעילויות אירובי · {summary.cardio.minutes===null?'—':number(summary.cardio.minutes)} דקות</p>{session.items.filter(i=>i.cardio).map(item=><CardioResultSummary key={item.occurrenceId??item.exerciseId} item={item}/>)}</>}<div className="workout-finish-stats"><div><span>משך האימון</span><strong>{duration}</strong></div><div><span>תרגילים שהושלמו</span><strong>{summary.completedExercises}</strong></div><div><span>סטים שבוצעו</span><strong><bdi dir="ltr">{summary.sets} / {session.plannedSets}</bdi></strong></div><div><span>נפח עומס חיצוני</span><strong>{summary.volumeKg===null?"—":number(summary.volumeKg)} <small>{summary.volumeKg===null?"":"kg × reps"}</small></strong></div></div><p className="care-muted">הנפח כולל רק סטי עבודה שסומנו כבוצעו, בחזרות ועם עומס כולל ידוע. חימום, מתיחות ואירובי אינם נכללים.</p>{summary.volumeExcludedSets>0&&<p className="care-muted">סטים ללא עומס כולל ידוע לא נכללו בנפח: {summary.volumeExcludedSets}</p>}{summary.sets<session.plannedSets&&<p className="care-muted">זהו אימון חלקי. רק סטים שסומנו כבוצעו נכללים בסיכום.</p>}<WorkoutAchievements summary={summary} english={english}/><details className="finish-set-details"><summary>{english?'Recorded sets':'פירוט הסטים שבוצעו'}</summary>{session.items.filter(item=>!item.cardio).map((item,index)=><section key={item.occurrenceId??index}><h3 data-no-translate>{item.name}</h3>{!!item.warmupResults?.length&&<WorkoutSetReadback item={item} warmup/>}<WorkoutSetReadback item={item}/></section>)}</details></div></Localize>;
+ const progress=workoutProgress(session),showStrength=session.plannedSets>0||progress.cardioPlanned===0;
+ const incompleteCardio=progress.cardioCompleted<progress.cardioPlanned;
+ return <Localize><div className="finish-summary">
+  {progress.cardioPlanned>0&&<p data-no-translate data-cardio-progress>{cardioProgressLabel(progress,language)}{summary.cardio.completed>0&&summary.cardio.minutes!==null&&<> · {number(summary.cardio.minutes)}{english?' min':' דק׳'}</>}</p>}
+  {incompleteCardio?<p role="status" data-no-translate data-incomplete-cardio className="care-muted">{english?'Partial workout. Unfinished cardio activities are excluded from the total.':'אימון חלקי. פעילויות אירובי שלא הושלמו אינן נכללות בספירה.'}</p>
+   :summary.sets<session.plannedSets&&<p className="care-muted" data-no-translate>{english?'Partial workout. Only sets marked as done count toward the set total.':'זהו אימון חלקי. רק סטים שסומנו כבוצעו נכללים בספירת הסטים.'}</p>}
+  {summary.cardio.completed>0&&session.items.filter(i=>i.cardio).map(item=><CardioResultSummary key={item.occurrenceId??item.exerciseId} item={item}/>)}
+  <div className="workout-finish-stats">
+   <div><span>משך האימון</span><strong>{duration}</strong></div>
+   <div><span>תרגילים שהושלמו</span><strong>{summary.completedExercises}</strong></div>
+   {showStrength&&<>
+    <div><span>סטים שבוצעו</span><strong><bdi dir="ltr">{summary.sets} / {session.plannedSets}</bdi></strong></div>
+    <div><span>נפח עומס חיצוני</span><strong>{summary.volumeKg===null?"—":number(summary.volumeKg)} <small>{summary.volumeKg===null?"":"kg × reps"}</small></strong></div>
+   </>}
+  </div>
+  {showStrength&&<>
+   <p className="care-muted">הנפח כולל רק סטי עבודה שסומנו כבוצעו, בחזרות ועם עומס כולל ידוע. חימום, מתיחות ואירובי אינם נכללים.</p>{summary.volumeExcludedSets>0&&<p className="care-muted">סטים ללא עומס כולל ידוע לא נכללו בנפח: {summary.volumeExcludedSets}</p>}
+   <WorkoutAchievements summary={summary} english={english}/><details className="finish-set-details"><summary>{english?'Recorded sets':'פירוט הסטים שבוצעו'}</summary>{session.items.filter(item=>!item.cardio).map((item,index)=><section key={item.occurrenceId??index}><h3 data-no-translate>{item.name}</h3>{!!item.warmupResults?.length&&<WorkoutSetReadback item={item} warmup/>}<WorkoutSetReadback item={item}/></section>)}</details>
+  </>}
+ </div></Localize>;
 }
 export function FinishReview({review,onDismiss,go}:{review:NonNullable<TrainingController['finishReview']>;onDismiss:()=>void;go:(section:'history')=>void}){
  const en=useLanguage().language==='en';

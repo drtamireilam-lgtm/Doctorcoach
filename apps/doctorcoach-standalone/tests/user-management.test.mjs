@@ -61,3 +61,26 @@ test('guidance: coached to independent and awaiting preserve programs, completed
 test('guidance: repeated successful request is idempotent and concurrent mode drafts have a single winner',async t=>{const f=await fixture(t),p=f.payload({guidanceMode:'independent'});await f.store.update(f.owner,p);await f.store.update(f.owner,p);assert.equal((await f.store.get(f.trainee.userId)).version,1);const results=await Promise.allSettled([f.store.update(f.owner,f.payload({version:1,guidanceMode:'awaiting_assignment'})),f.store.update(f.secretary,f.payload({version:1,guidanceMode:'coached',coachId:f.coach.userId}))]);assert.equal(results.filter(r=>r.status==='fulfilled').length,1);assert.equal(results.find(r=>r.status==='rejected').reason.status,409);assert.equal(f.sql.prepare("SELECT COUNT(*) n FROM dc_management_audit WHERE result='success'").get().n,2);});
 
 test('guidance: explicit same-mode save reconciles execution mode changed by an independently valid workflow',async t=>{const f=await fixture(t);await f.store.update(f.owner,f.payload({guidanceMode:'independent'}));f.sql.prepare("UPDATE training_access SET mode='coached',self_until='2099-01-01',updated_at='2026-01-02' WHERE user_id=?").run(f.trainee.userId);await f.store.update(f.owner,f.payload({version:1,guidanceMode:'independent'}));assert.equal(f.sql.prepare('SELECT mode FROM training_access WHERE user_id=?').get(f.trainee.userId).mode,'self');assert.equal(f.sql.prepare('SELECT self_until FROM training_access WHERE user_id=?').get(f.trainee.userId).self_until,'2099-01-01');});
+
+test('management history identifies its authorized viewer and cannot be requested by outsiders',async t=>{
+ const f=await fixture(t);
+ for(const viewer of [f.owner,f.secretary]){
+  const history=await f.store.history(viewer,f.trainee.userId);
+  assert.equal(history.viewerId,viewer.userId);
+ }
+ await assert.rejects(()=>f.store.history(f.outsider,f.trainee.userId),e=>e.status===403);
+});
+
+test('management confirmation belongs to the viewer who opened the form',async t=>{
+ const f=await fixture(t);
+ const change=f.payload({expectedViewerId:f.owner.userId});
+ await assert.rejects(()=>f.store.update(f.secretary,change),e=>e.status===403);
+ await assert.rejects(()=>f.store.grant(f.owner,{
+  userId:f.outsider.userId,version:0,expectedViewerId:f.secretary.userId,
+  secretary:true,confirmed:true,operationId:crypto.randomUUID()
+ }),e=>e.status===403);
+ assert.equal(f.sql.prepare("SELECT COUNT(*) n FROM dc_management_audit WHERE result='success'").get().n,0);
+ assert.equal(f.sql.prepare('SELECT version FROM dc_managed_users WHERE user_id=?').get(f.trainee.userId).version,0);
+ await f.store.update(f.owner,change);
+ assert.equal(f.sql.prepare('SELECT version FROM dc_managed_users WHERE user_id=?').get(f.trainee.userId).version,1);
+});

@@ -50,5 +50,5 @@ export function replaceSessionExercise(current:SessionExercise,replacement:Exerc
   repsMax:same?current.repsMax:defaults.repsMax??null,setReps:same?current.setReps:defaults.setReps,targetRpe:same?current.targetRpe:defaults.targetRpe??null,targetRpes:same?current.targetRpes:defaults.targetRpes,
   effortScale:same?current.effortScale:defaults.effortScale,side:same?current.side:defaults.side,tempo:null,load:undefined,weight:0,weightUnspecified:true,restSeconds:same?current.restSeconds:defaults.restSeconds,
   warmupSets:[],warmupResults:[],approvedSubstitutions,importSource:undefined,swappedFrom:from,swappedFromExerciseId:current.swappedFromExerciseId??current.exerciseId,swapReason:reason,
-  notes:'',results:Array.from({length:sets},(_,index)=>({done:false,amount:same?(current.setReps?.[index]?.min??reps):(defaults.setReps?.[index]?.min??reps),weight:0,actualRpe:null}))};
+  notes:'',results:Array.from({length:sets},(_,index)=>({done:false,amount:same?(current.setReps?.[index]?.min??reps):(defaults.setReps?.[index]?.min??reps),weight:null,actualRpe:null}))};
 }

@@ -508,3 +508,44 @@ test('quota sign-out revokes only the confirmed session and never returns cookie
  await check(other,body,412);
  assert.equal((await f.api('/auth/status',{},other)).status,200);
 });
+
+test('private directory reads keep viewer and permission checks on same-origin JSON POST',async t=>{
+ const f=await setup(t);
+ for(const name of ['0002_user_management','0003_trainee_guidance']){
+  f.sql.exec(await readFile(new URL('../standalone/migrations/'+name+'.sql',import.meta.url),'utf8'));
+ }
+ const manager=await f.login('manager@example.test'),owner=await f.store.register(manager.sid);
+ const email='member+one@example.test',member=await f.login(email),trainee=await f.store.register(member.sid);
+ f.sql.prepare("UPDATE dc_managed_users SET role='physician',approval='approved' WHERE user_id=?").run(owner.userId);
+ f.sql.prepare("INSERT INTO dc_management_grants VALUES(?,'owner',?,0)").run(owner.userId,owner.userId);
+ // The visible profile name differs from the original email-based identity.
+ f.sql.prepare("INSERT INTO care_profiles(user_id,name,goal,experience,equipment,days,medical_json,updated_at) VALUES(?,?,?,?,?,?,?,?)")
+  .run(trainee.userId,'שם בדיקה','Synthetic','Synthetic','Synthetic',3,'{}','2026-01-01');
+ const gateway=authGateway(f.db,f.provider,{...f.settings,userManagementEnabled:true});
+ const request=(body,session=manager,source=origin)=>gateway.handle(new Request(origin+'/api/user-management',{
+  method:'POST',headers:{origin:source,'Content-Type':'application/json',cookie:sessionCookie+'='+session.sid},body:JSON.stringify(body)
+ }),()=>assert.fail('management request escaped the gateway'));
+ for(const search of ['שם בדיקה',email]){
+  const body={action:'search',search,filter:'pending',page:0,expectedViewerId:owner.userId};
+  const result=await request(body);
+  assert.equal(result.status,200);
+  assert.equal(result.headers.get('cache-control'),'no-store');
+  const {users}=await result.json();
+  assert.deepEqual(users.map(u=>u.user_id),[trainee.userId]);
+  assert.equal(users[0].display_name,'שם בדיקה');
+  assert.equal('medical_json' in users[0],false);
+  assert.equal((await request({...body,expectedViewerId:trainee.userId},member)).status,403);
+  assert.equal((await request({...body,expectedViewerId:trainee.userId})).status,403);
+  assert.equal((await request(body,manager,'https://other.example.test')).status,403);
+ }
+ assert.equal((await request({action:'search',search:'  ',expectedViewerId:owner.userId})).status,400);
+ const history={action:'history',userId:trainee.userId,page:0,expectedViewerId:owner.userId};
+ const result=await request(history);
+ assert.equal(result.status,200);
+ assert.equal(result.headers.get('cache-control'),'no-store');
+ assert.deepEqual((await result.json()).events,[]);
+ assert.equal((await request({...history,expectedViewerId:trainee.userId})).status,403);
+ assert.equal((await request({...history,expectedViewerId:trainee.userId},member)).status,403);
+ assert.equal((await request({...history,page:-1})).status,400);
+ assert.equal(f.sql.prepare('SELECT count(*) AS n FROM dc_management_audit').get().n,0);
+});

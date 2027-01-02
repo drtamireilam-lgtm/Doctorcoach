@@ -5,7 +5,7 @@ export function privateJson(data: unknown, init?: ResponseInit): Response {
   return Response.json(data, { ...init, headers });
 }
 
-/** Bind each split training read to its authenticated owner without changing its JSON shape. */
-export function privateTrainingJson(owner:string,data:unknown):Response{
-  return privateJson(data,{headers:{'X-DC-Training-Owner':encodeURIComponent(owner)}});
+/** Bind each training read to its authenticated owner without changing its JSON shape. */
+export function privateTrainingJson(owner:string,data:unknown,headers?:Record<string,string>):Response{
+  return privateJson(data,{headers:{...headers,'X-DC-Training-Owner':encodeURIComponent(owner)}});
 }

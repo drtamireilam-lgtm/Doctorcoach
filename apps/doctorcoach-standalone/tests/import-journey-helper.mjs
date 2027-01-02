@@ -22,8 +22,12 @@ export async function verifyImportedWorkoutPersistence(t,items){
   assert.deepEqual(session.items.map(i=>i.exerciseId),expected.map(i=>i.exerciseId));
   assert.deepEqual(session.items.map(i=>i.occurrenceId),expected.map(i=>i.occurrenceId));
   assert.deepEqual(session.items.map(prescription),expected.map(prescription));
-  for(const item of session.items){
-   assert.deepEqual(item.results,Array.from({length:item.sets},()=>({done:false,amount:item.reps,weight:item.weight})));
+  for(const [index,item] of session.items.entries()){
+   // The import keeps a numeric placeholder in the plan. Only a specified
+   // load (including an explicit zero) may prefill a trainee's result.
+   const plan=expected[index];
+   const weight=plan.weightUnspecified?null:plan.weight;
+   assert.deepEqual(item.results,Array.from({length:plan.sets},()=>({done:false,amount:plan.reps,weight})));
    assert.deepEqual(item.warmupResults??[],(item.warmupSets??[]).map(set=>({...set,done:false})));
   }
   const first=session.items[0];
@@ -31,6 +35,9 @@ export async function verifyImportedWorkoutPersistence(t,items){
   const reopened=(await trainingStore(f.db).feed(client.userId)).active;
   assert.equal(reopened.items[0].results[0].weight,27);
   assert.equal(reopened.items[0].results[0].done,true);
+  // Saving the first set must leave all other loads untouched on reload.
+  const remaining=workout=>workout.items.flatMap(i=>i.results).slice(1);
+  assert.deepEqual(remaining(reopened),remaining(session));
   assert.deepEqual(reopened.items.map(prescription),expected.map(prescription));
   assert.deepEqual(reopened.items.map(i=>i.warmupResults??[]),session.items.map(i=>i.warmupResults??[]));
   assert.deepEqual(reopened.items.map(i=>i.notes),expected.map(i=>i.notes));

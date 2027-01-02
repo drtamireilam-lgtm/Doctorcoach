@@ -19,10 +19,20 @@ export default {async fetch(req,env){
  if(!['oauth2.googleapis.com','www.googleapis.com'].includes(url.hostname)){blocked.push(url.origin);return Response.json({error:'Blocked synthetic destination'},{status:403});}
  if(url.hostname==='oauth2.googleapis.com'){await req.text();return Response.json({access_token:'SYNTHETIC-GOOGLE-ACCESS',refresh_token:'SYNTHETIC-GOOGLE-REFRESH',scope:env.SYNTHETIC_CALENDAR_SCOPE});}
  if(url.pathname.endsWith('/userinfo'))return Response.json({email:'doctor@example.test',verified_email:true});
+ if(failure==='inaccessible'){await req.text();return Response.json({error:'synthetic inaccessible calendar'},{status:404});}
  if(failure){await req.text();return Response.json({error:'synthetic provider failure'},{status:503});}
+ if(req.method==='GET'&&url.pathname.endsWith('/events')&&url.searchParams.get('fields')==='kind,accessRole'&&url.searchParams.get('maxResults')==='1')
+  return Response.json({kind:'calendar#events',accessRole:'owner'});
  const id=url.pathname.split('/').at(-1);
- if(['POST','PUT'].includes(req.method)){
-  const body=await req.json();if(req.method==='POST'){if(events.has(body.id))return Response.json({}, {status:409});creates++;}
+ if(req.method==='PATCH'){
+  const body=await req.json(),current=events.get(id);
+  if(!current)return Response.json({},{status:404});
+  if(req.headers.get('If-Match')!==current.etag)return Response.json({},{status:412});
+  events.set(id,{...current,...body,etag:'"synthetic"'});
+  return Response.json({id});
+ }
+ if(req.method==='POST'){
+  const body=await req.json();if(events.has(body.id))return Response.json({}, {status:409});creates++;
   events.set(body.id,{...body,etag:'"synthetic"'});return Response.json({id:body.id});
  }
  if(req.method==='DELETE'){events.delete(id);return new Response(null,{status:204});}

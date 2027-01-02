@@ -33,6 +33,7 @@ try{
   const prescribed=page.locator('.cardio-target-summary');await prescribed.getByText(language==='en'?'Prescribed targets':'יעדים שנקבעו',{exact:true}).click();assert.ok((await prescribed.innerText()).includes(language==='en'?'Rest':'מנוחה'));assert.equal(/(?:work|recovery|warmup|cooldown) ·/.test(await prescribed.innerText()),false);
   await page.getByRole('button',{name:language==='en'?'Start cardio':'התחלת אירובי',exact:true}).click();
   await page.getByRole('button',{name:language==='en'?'Pause':'השהיה',exact:true}).click();
+  await page.locator('.cardio-current-interval').waitFor();
   const paused=await page.getByLabel(language==='en'?'Elapsed time':'זמן שחלף',{exact:true}).textContent();
   await page.reload();
   await page.getByRole('button',{name:language==='en'?'Resume':'המשך',exact:true}).waitFor();
@@ -44,6 +45,13 @@ try{
   await page.getByLabel(language==='en'?'Pace (seconds/500m)':'קצב (שניות ל־500 מטר)',{exact:true}).fill('120');
   await page.getByLabel(language==='en'?'Source: Distance (meters)':'מקור: מרחק (מטרים)',{exact:true}).selectOption('device_reported');
   await page.getByRole('button',{name:language==='en'?'Save results':'שמירת הביצוע',exact:true}).click();
+  const verifyCompleted=async duration=>{
+   const player=page.locator('.cardio-player');
+   await player.locator('.cardio-results').getByText(duration,{exact:false}).first().waitFor();
+   assert.equal(await player.locator('.cardio-current-interval, .cardio-timer').count(),0);
+   assert.ok((await prescribed.innerText()).includes('4:30'));
+  };
+  await verifyCompleted('3:00');
   const initial=await page.evaluate(()=>JSON.parse(sessionStorage.getItem('doctorcoach-synthetic-browser-session')).items[0].cardioResult);assert.equal(initial.metrics.durationSeconds,180);assert.equal(initial.metricSources.distanceMeters,'device_reported');
   await page.getByRole('button',{name:language==='en'?'Edit results':'עריכת תוצאות',exact:true}).click();
   await page.getByLabel(language==='en'?'Duration (seconds)':'משך (שניות)',{exact:true}).fill('240');
@@ -52,6 +60,7 @@ try{
   await page.getByRole('button',{name:language==='en'?'Save results':'שמירת הביצוע',exact:true}).click();
   await page.reload();
   await page.getByRole('button',{name:language==='en'?'Edit results':'עריכת תוצאות',exact:true}).waitFor();
+  await verifyCompleted('4:00');
   const corrected=await page.evaluate(()=>JSON.parse(sessionStorage.getItem('doctorcoach-synthetic-browser-session')).items[0].cardioResult);assert.equal(corrected.status,'completed');assert.equal(corrected.metrics.durationSeconds,240);assert.equal(corrected.metrics.distanceMeters,600);assert.equal(corrected.metrics.paceSeconds,120);assert.equal(corrected.metricSources.durationSeconds,'manual');assert.equal(corrected.metricSources.distanceMeters,'device_reported');assert.equal(corrected.elapsedSeconds,initial.elapsedSeconds);
   assert.ok((await page.locator('.cardio-results').innerText()).includes(language==='en'?'Reported from device':'מדווח ממכשיר'));
   assert.ok((await page.locator('.cardio-results').innerText()).includes('4:00'));
@@ -67,6 +76,6 @@ try{
   await page.screenshot({path:evidence+`/${language}-${width}.png`,fullPage:true});assert.deepEqual(errors,[]);assert.deepEqual(externalRequests,[]);
   await page.close();
  }
- await writeFile(evidence+'/result.json',JSON.stringify({status:'PASS',languages:['en','he'],widths:[390,1440],checks:['compose rowing intervals with 3 complete rounds','localized phases and prescribed total','pace/500m','manual results edit and refresh preserve values, sources and original timer','no external requests','start/pause/resume','refresh persists pause','finish actual results','missing steps not zero','PWA native requirement','RTL/LTR','no viewport overflow','no browser errors'],synthetic:true},null,2));
+ await writeFile(evidence+'/result.json',JSON.stringify({status:'PASS',languages:['en','he'],widths:[390,1440],checks:['compose rowing intervals with 3 complete rounds','localized phases and prescribed total','pace/500m','manual results edit and refresh preserve values, sources and original timer','no external requests','start/pause/resume','refresh persists pause','finish actual results','completed intervals hide the live countdown after edit and reload','missing steps not zero','PWA native requirement','RTL/LTR','no viewport overflow','no browser errors'],synthetic:true},null,2));
  process.stdout.write('PASS: English/Hebrew cardio at 390/1440, interval rounds, persisted result corrections/sources, no overflow/external requests. Synthetic local fixture only.\n');
 }catch(error){failures.push(error);if(currentPage&&!currentPage.isClosed()){await currentPage.screenshot({path:evidence+'/failure.png',fullPage:true});process.stderr.write(JSON.stringify({errors:observedErrors,body:await currentPage.locator('body').innerText()})+'\n');}throw error;}finally{await browser.close();await new Promise(resolve=>server.close(resolve));}

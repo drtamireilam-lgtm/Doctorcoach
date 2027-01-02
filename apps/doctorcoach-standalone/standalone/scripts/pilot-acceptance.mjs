@@ -217,6 +217,8 @@ async function changedSignInField(page,lang,name){
  }finally{page.off('request',observe);}
 }
 async function login(page,r,key,lang,section,beforeEmail){
+ // Simulate one incomplete availability reply. The explicit retry goes to the local Worker.
+ if(section==='history')await page.route('**/auth/providers',route=>route.fulfill({json:{}}),{times:1});
  // The history journey starts with a different tab's pending challenge.
  // Enter another address before that read resolves, keeping the Worker response.
  if(section==='history')await page.addInitScript(()=>{
@@ -232,10 +234,24 @@ async function login(page,r,key,lang,section,beforeEmail){
    return pending;
   };
  });
+ // Stall only the startup read. Send and verify still use the local Worker.
+ if(section==='plan')await page.addInitScript(()=>{
+  if(location.pathname!=='/auth/signin'||!new URLSearchParams(location.search).get('return_to')?.endsWith('#plan'))return;
+  const original=window.fetch;
+  window.fetch=(url,options)=>{
+   if(url!=='/auth/status')return original(url,options);
+   window.fetch=original;
+   window.startupSignal=options.signal;
+   return new Promise((_,reject)=>options.signal.addEventListener('abort',()=>reject(new DOMException('Aborted','AbortError')),{once:true}));
+  };
+ });
  await settledGoto(page,r.origin+'/auth/signin?lang='+lang+'&return_to='+encodeURIComponent('/?lang='+lang+'#'+section));
  // The explicit local resend check can leave a pending code challenge. Wait
  // for sign-in initialization, then use the existing switch-email UI.
- await page.waitForFunction(()=>{const button=document.querySelector('#email-form button');return button&&!button.disabled;});
+ if(section==='plan'){
+  assert.equal(await page.evaluate(()=>window.startupSignal?.aborted),false);
+  assert.ok(await page.locator('#email-form button').isEnabled());
+ }else await page.waitForFunction(()=>!document.querySelector('#switch-email').disabled);
  if(section==='history'){
   assert.ok(await page.locator('#email-form').isVisible());
   assert.equal(await page.locator('#email-form input').inputValue(),'begin@example.test');
@@ -246,9 +262,69 @@ async function login(page,r,key,lang,section,beforeEmail){
  if(beforeEmail)await beforeEmail();
  if(section==='history')await changedSignInField(page,lang,'email');
  await page.locator('#email-form input').fill(r.identities[key].email);await page.locator('#email-form button').click();await page.locator('#code-form:visible').waitFor();
+ if(section==='plan'){
+  assert.equal(await page.evaluate(()=>window.startupSignal.aborted),true);
+  assert.ok(await page.locator('#retry-signin').isHidden());
+  console.log('PASS email submit during stalled startup check',lang);
+  // Return to the same address during the local Worker's resend cooldown.
+  // Keep the original synthetic code and require an explicit scoped lookup.
+  await page.locator('#switch-email').click();
+  await page.locator('#email-form input').fill(r.identities[key].email);
+  const [limited]=await Promise.all([
+   page.waitForResponse(response=>new URL(response.url()).pathname==='/auth/send'),
+   page.locator('#send-code').click()
+  ]);
+  assert.equal(limited.status(),429);
+  await page.locator('#existing-code').click();
+  await page.locator('#code-form:visible').waitFor();
+  assert.ok(await page.locator('#resend').isDisabled());
+  console.log('PASS recovered pending code during resend cooldown',lang);
+ }
  const challengePresent=(await page.context().cookies(r.origin)).some(c=>c.name==='__Host-dc_challenge'&&c.secure&&c.httpOnly);assert.ok(challengePresent,'browser must retain the real secure challenge cookie');
- if(section==='history')await changedSignInField(page,lang,'code');
- const code=await r.provider.codeFor(r.identities[key].email);await page.locator('#code-form input').fill(code);assert.equal(await page.locator('#code-form input').inputValue(),code,'browser must retain entered synthetic OTP');await page.locator('#code-form button').first().click();
+ if(section==='history'){
+  await changedSignInField(page,lang,'code');
+  const retry=page.locator('#retry-providers'),field=page.locator('#code-form input');
+  const entered=await field.inputValue();
+  const requests=[];
+  const observe=req=>{
+   const path=new URL(req.url()).pathname;
+   if(path.startsWith('/auth/'))requests.push(path);
+  };
+  page.on('request',observe);
+  try{
+   await retry.click({timeout:5000});
+   await page.locator('#oauth-status').filter({hasText:lang==='he'?'בחרו אפשרות':'Choose an available'}).waitFor({timeout:5000});
+   assert.deepEqual(requests,['/auth/providers']);
+   assert.ok(await retry.isHidden());
+   assert.equal(await field.inputValue(),entered);
+   console.log('PASS provider retry preserves email code',lang);
+  }finally{page.off('request',observe);}
+ }
+ const code=await r.provider.codeFor(r.identities[key].email);
+ const field=page.locator('#code-form input');
+ if(section==='plan'||section==='history'){
+  // Exercise native pattern validation before the explicit verify click.
+  const event=section==='plan'?'change':'compositionend';
+  const accepted=await field.evaluate((input,{code,event})=>{
+   // Simulate copied RTL mail and localized keyboard digits on both engines.
+   input.value='\u2066'+code+'123\u2069';
+   input.dispatchEvent(new Event('input',{bubbles:true}));
+   if(input.checkValidity())return false;
+   const digits=event==='change'?code:code.replace(/[0-9]/g,d=>'٠١٢٣٤٥٦٧٨٩'[Number(d)]);
+   const formatted='\u2066'+digits.slice(0,3)+'\u2011'+digits.slice(3)+'\u2069';
+   input.value=formatted;
+   if(event==='compositionend'){
+    input.dispatchEvent(new InputEvent('input',{bubbles:true,isComposing:true}));
+    if(input.value!==formatted)return false;
+   }
+   input.dispatchEvent(new Event(event,{bubbles:true}));
+   return input.value===code&&input.checkValidity();
+  },{code,event});
+  assert.ok(accepted,'formatted OTP must pass native validation after '+event);
+  console.log('PASS formatted OTP',event,lang);
+ }else await field.fill(code);
+ assert.equal(await field.inputValue(),code,'browser must retain entered synthetic OTP');
+ await page.locator('#code-form button').first().click();
  await page.waitForURL(url=>url.pathname==='/'&&url.hash==='#'+section);assert.equal(new URL(page.url()).searchParams.get('lang'),lang);
  await page.locator('.topbar').waitFor();await page.locator(`html[lang="${lang}"][dir="${lang==='he'?'rtl':'ltr'}"]`).waitFor();assert.equal(await page.locator('html').getAttribute('dir'),lang==='he'?'rtl':'ltr');assert.equal((await json(page,'/api/account')).signedIn,true);
  console.log('PILOT authenticated',key,lang);
@@ -592,6 +668,148 @@ async function cancelExerciseBack(page,lang,width){
  check('canceled browser back keeps exercise details and uses active language',{lang,width,syntheticPainDraftEvent:true});
 }
 
+// WebKit uses the built app and a disposable Worker over loopback HTTPS.
+// Force a new document before reconnect so only the IndexedDB entry can replay.
+// A crashed renderer cannot supply extra diagnostics. Preserve the original
+// failing action and stack even when a secondary DOM read rejects.
+const crashedPages=new WeakSet();
+async function diagnostic(read){
+ try{return await read();}
+ catch(error){return {unavailable:String(error)};}
+}
+
+// Replace both speech constructors only for this check. No real microphone
+// permission, network provider or audio is involved.
+async function deniedSpeechFallback(page,row,disclosure,session,lang){
+ const he=lang==='he',voice=key=>row.locator('[data-set-voice-'+key+']');
+ const writes=[];
+ const observe=req=>{
+  if(req.method()==='PATCH'&&new URL(req.url()).pathname==='/api/training')writes.push(req.method());
+ };
+ await page.evaluate(()=>{
+  const names=['SpeechRecognition','webkitSpeechRecognition'];
+  const original=names.map(key=>Object.getOwnPropertyDescriptor(window,key));
+  const starts=[];
+  class DeniedSpeech{
+   start(){starts.push(this.lang);this.onerror({error:'not-allowed'});}
+   stop(){}
+   abort(){}
+  }
+  window.__pilotSpeech={starts,restore(){
+   names.forEach((key,i)=>{
+    if(original[i])Object.defineProperty(window,key,original[i]);
+    else delete window[key];
+   });
+   delete window.__pilotSpeech;
+  }};
+  for(const key of names)Object.defineProperty(window,key,{configurable:true,value:DeniedSpeech});
+ });
+ page.on('request',observe);
+ try{
+  await voice('open').click();
+  const consent=voice('provider-consent'),start=voice('provider-start'),input=voice('transcript');
+  await expect(start).toBeDisabled();
+  const prefix=he?'60 קילו':'60 kg';
+  await input.fill(prefix);
+  await consent.check();
+  await expect(start).toBeEnabled();
+  await disclosure.click();
+  await expect(input).toBeHidden();
+  await disclosure.click();
+  await expect(input).toHaveValue(prefix);
+  await expect(consent).not.toBeChecked();
+  await expect(start).toBeDisabled();
+  await consent.check();
+  await voice('keyboard').click();
+  await expect(input).toBeFocused();
+  await expect(consent).not.toBeChecked();
+  assert.deepEqual(await page.evaluate(()=>window.__pilotSpeech.starts),[]);
+  await consent.check();
+  await start.click();
+  await expect(voice('input').getByRole('status')).toContainText(he?'נחסמה':'was blocked');
+  await expect(start).toBeDisabled();
+  await expect(input).toHaveValue(prefix);
+  await voice('keyboard').click();
+  await expect(input).toBeEditable();
+  await input.fill(prefix+(he?' 10 חזרות RPE 6':' 10 reps RPE 6'));
+  await consent.check();
+  await voice('review').click();
+  await expect(voice('values').locator('strong')).toHaveText(['60 kg','10','6']);
+  await expect(voice('apply')).toBeEnabled();
+  await expect(page.locator('.finish-card .button.primary')).toBeDisabled();
+  await voice('input').getByRole('button',{name:he?'תיקון התמלול':'Edit transcript'}).click();
+  await expect(consent).not.toBeChecked();
+  await input.fill('');
+  await voice('input').getByRole('button',{name:he?'סגירה':'Close',exact:true}).click();
+  await expect(voice('input')).toHaveCount(0);
+  assert.deepEqual(await page.evaluate(()=>window.__pilotSpeech.starts),[he?'he-IL':'en-US']);
+  const saved=(await json(page,'/api/training')).active;
+  assert.deepEqual([saved.id,saved.version,saved.items[0].results],[session.id,session.version,session.items[0].results]);
+  assert.deepEqual(writes,[]);
+  console.log('PASS simulated speech denial, fresh consent after collapse, manual review without writes',engine,lang);
+ }finally{
+  page.off('request',observe);
+  if(!page.isClosed())await page.evaluate(()=>window.__pilotSpeech.restore()).catch(error=>{if(!crashedPages.has(page))throw error;});
+ }
+}
+
+async function offlineCorrection(page,lang,session,disclosure){
+ const context=page.context(),url=page.url(),row=page.locator('.set-line').nth(2);
+ const queued=()=>page.evaluate(async id=>{
+  const db=await new Promise((resolve,reject)=>{
+   const open=indexedDB.open('doctorcoach-workout-sync');
+   open.onsuccess=()=>resolve(open.result);
+   open.onerror=()=>reject(open.error);
+  });
+  try{
+   return await new Promise((resolve,reject)=>{
+    const read=db.transaction('pending-sets').objectStore('pending-sets').getAll();
+    read.onsuccess=()=>resolve(read.result.filter(q=>q.sessionId===id).map(q=>
+     [q.setIndex,q.desired.actualRpe,q.desired.targetRpe,q.desired.weight]));
+    read.onerror=()=>reject(read.error);
+   });
+  }finally{db.close();}
+ },session.id);
+ const writes=[];
+ const observe=req=>{
+  if(req.method()==='PATCH'&&new URL(req.url()).pathname==='/api/training'){
+   const body=req.postDataJSON();
+   writes.push([body.id,body.action,body.setIndex,body.actualRpe]);
+  }
+ };
+ await settleDocument(page);
+ page.on('request',observe);
+ try{
+  await context.setOffline(true);
+  try{
+   // Network emulation and delivery of the browser event are separate.
+   await page.evaluate(()=>window.dispatchEvent(new Event('offline')));
+   await row.locator('.completed-set-summary .set-edit:enabled').click();
+   await row.locator('.smart-set-fields input[type=range]').nth(2).fill('9');
+   await expect(row.locator('.unsaved-note')).toContainText(lang==='he'?'שמירת שינוי':'Save the change');
+   await row.locator('.set-save').click();
+   await expect(row.locator('[data-completed-summary] strong')).toContainText(lang==='he'?'ממתין לסנכרון':'pending sync');
+   await expect(page.locator('.finish-card .button.primary')).toBeDisabled();
+   assert.deepEqual(await queued(),[[2,9,8,58]]);
+   assert.deepEqual(writes,[]);
+   await page.goto('about:blank');
+  }finally{await context.setOffline(false);}
+  await page.goto(url);
+  await disclosure.waitFor();
+  if(await disclosure.getAttribute('aria-expanded')==='false')await disclosure.click();
+  await waitForTraining(page,d=>d.active?.id===session.id&&d.active.items[0].results[2].actualRpe===9,'offline RPE replay');
+  await expect.poll(queued,{timeout:10000}).toEqual([]);
+  await expect(page.locator('.finish-card .button.primary')).toBeEnabled();
+  const saved=(await json(page,'/api/training')).active;
+  const [,,corrected,next]=saved.items[0].results;
+  assert.deepEqual([saved.version,saved.completedSets,corrected.weight,corrected.actualRpe,next.weight,next.weightSource],
+   [session.version+1,4,58,9,57.125,'manual']);
+  assert.deepEqual(writes,[[session.id,'set',2,9]]);
+  (report.offlineCorrections??=[]).push({lang,engine,indexedDB:true,reopened:true,writes:writes.length,manualNext:next.weight});
+  console.log('PASS WebKit IndexedDB correction persisted through reopen with one write and manual next load',lang);
+ }finally{page.off('request',observe);}
+}
+
 async function workoutJourney(r,page,lang,width,owner,draftGate){
  stage=`${lang}/${width} workout`;const a=r.identities.a.id,coach=r.actor('coach');
  await manage(r,owner,'a','coach');await manage(r,owner,'b','coachB');
@@ -723,6 +941,7 @@ async function workoutJourney(r,page,lang,width,owner,draftGate){
   (report.smartTraining53??=[]).push({language:lang,width,priorWorkouts:2,initial:60,applied:61.5,manual:true,planUnchanged:true});console.log('PASS Smart Training 5.3 opening estimate persisted',lang,width);
  }
 
+ if(!workoutOnly)await deniedSpeechFallback(page,row,disclosure,session,lang);
  // Coached target is a separate, immutable prescription; fill actual effort only.
  assert.equal(await fields.nth(2).isDisabled(),true);assert.equal(await fields.nth(2).inputValue(),'8');
  await fields.nth(0).fill('60');const ranges=row.locator('.smart-set-fields input[type=range]');assert.equal(await ranges.count(),3);assert.equal(await ranges.nth(1).isDisabled(),true);if(mobileTouch)await touchQuickValues(page,row,fields,ranges,lang,width);else{await ranges.nth(0).fill(String(workoutReps));await ranges.nth(2).fill('6');}assert.equal(await fields.nth(1).inputValue(),String(workoutReps));assert.equal(await fields.nth(3).inputValue(),'6');
@@ -744,6 +963,9 @@ async function workoutJourney(r,page,lang,width,owner,draftGate){
    await firstSave.evaluate(el=>{
     el.scrollIntoView({block:'center',behavior:'instant'});
     el.addEventListener('pointerdown',e=>{el.dataset.pilotPointer=e.pointerType;},{once:true});
+    for(const event of ['pointerup','pointercancel']){
+     el.addEventListener(event,()=>{el.dataset.pilotRelease=event;},{once:true});
+    }
     el.addEventListener('click',()=>{el.dataset.pilotClick='yes';},{once:true});
    });
    const button=await firstSave.elementHandle();
@@ -767,7 +989,7 @@ async function workoutJourney(r,page,lang,width,owner,draftGate){
  }catch(error){
   const active=(await json(page,'/api/training').catch(()=>null))?.active;
   console.error('PILOT first set diagnostic',{firstWrites,done:active?.items[0]?.results[0]?.done,
-   gesture:await firstSave.evaluateAll(nodes=>nodes.map(el=>[el.dataset.pilotPointer,el.dataset.pilotClick,el.disabled]))});
+   gesture:await diagnostic(()=>firstSave.evaluateAll(nodes=>nodes.map(el=>[el.dataset.pilotPointer,el.dataset.pilotClick,el.disabled,el.dataset.pilotRelease])))});
   throw error;
  }finally{page.off('request',observeFirst);}
  session=(await json(page,'/api/training')).active;assert.equal(session.items[0].results[0].actualRpe,6);assert.equal(session.items[0].results[0].amount,workoutReps);assert.equal(session.items[0].results[0].weight,60);
@@ -924,7 +1146,7 @@ async function workoutJourney(r,page,lang,width,owner,draftGate){
   }catch(error){
    const active=(await json(page,'/api/training').catch(()=>null))?.active;
    const stored=active?.items[0]?.results[index];
-   console.error('PILOT set diagnostic',{index,writes,completed:active?.completedSets,done:stored?.done,weight:stored?.weight,actualRpe:stored?.actualRpe,summary:await set.locator('.completed-set-summary').isVisible()});
+   console.error('PILOT set diagnostic',{index,writes,completed:active?.completedSets,done:stored?.done,weight:stored?.weight,actualRpe:stored?.actualRpe,summary:await diagnostic(()=>set.locator('.completed-set-summary').isVisible())});
    throw error;
   }finally{page.off('request',observe);}
  }
@@ -932,7 +1154,19 @@ async function workoutJourney(r,page,lang,width,owner,draftGate){
  session=(await json(page,'/api/training')).active;assert.equal(session.items[0].results[3].weight,58);
  assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false);
  await page.screenshot({path:resolve(evidence,`${lang}-${width}-fatigue-ceiling.png`),fullPage:true});
- const last=page.locator('.set-line').nth(3),lastFields=last.locator('.smart-set-fields input:not([type=range])');await lastFields.nth(0).fill('57.125');await lastFields.nth(1).fill(String(workoutReps));await lastFields.nth(3).fill('8');
+ const last=page.locator('.set-line').nth(3),lastFields=last.locator('.smart-set-fields input:not([type=range])');
+ const weightField=lastFields.nth(0);
+ await weightField.fill('');
+ await weightField.blur();
+ await expect(weightField).toHaveAttribute('aria-invalid','true');
+ const weightError=last.locator('[id$="-weight-error"]');
+ await expect(weightError).toContainText(lang==='he'?'הזינו 0':'Use 0');
+ assert.equal(await weightField.getAttribute('aria-describedby'),await weightError.getAttribute('id'));
+ await expect(last.locator('.set-save')).toBeDisabled();
+ await weightField.fill('57.125');
+ await expect(weightError).toHaveCount(0);
+ await expect(weightField).toHaveAttribute('aria-invalid','false');
+ await lastFields.nth(1).fill(String(workoutReps));await lastFields.nth(3).fill('8');
  // A pending IndexedDB summary is visible before the PATCH completes.
  // Confirm the exact server receipt and local queue cleanup before reloading.
  const [receipt]=await Promise.all([
@@ -954,6 +1188,8 @@ async function workoutJourney(r,page,lang,width,owner,draftGate){
  console.log('PASS fourth set confirmed before reload',lang,width);
  await settledReload(page);await disclosure.waitFor();if(await disclosure.getAttribute('aria-expanded')==='false')await disclosure.click();
  session=(await json(page,'/api/training')).active;assert.equal(session.completedSets,4);assert.equal(session.items[0].results[3].weight,57.125);assert.equal(session.items[0].results[3].weightSource,'manual');
+ const checkOffline=engine==='webkit'&&!workoutOnly;
+ if(checkOffline)await offlineCorrection(page,lang,session,disclosure);
  await page.locator('.finish-card .button.primary').click();const dialog=page.getByRole('dialog');await dialog.locator('input').first().fill('0');await dialog.locator('button[type=submit]').click();await page.locator('.workout-saved').waitFor();
  // Weekly aggregate intentionally rounds to one decimal; stored set loads above
  // and history below must retain the exact manually entered 57.125 kg.
@@ -1014,6 +1250,11 @@ async function workoutJourney(r,page,lang,width,owner,draftGate){
  await historyEntry.locator(':scope > summary').click();assert.equal(await historyEntry.locator('.session-details').count(),1);
  console.log('PERFORMANCE verified lazy progress topics, timeline and native session disclosure',lang,width);
  assert.equal(history[0].items[0].results[3].weight,57.125);
+ if(checkOffline){
+  assert.equal(history.filter(row=>row.id===session.id).length,1);
+  assert.equal(history[0].items[0].results[2].actualRpe,9);
+  assert.equal(history[0].items[0].results[3].weightSource,'manual');
+ }
  const techReviewFile=process.env.DC_PILOT_TECH_REVIEW_FILE;
  if(techReviewFile){
   const technique=page.locator('.dc-progress-technique');if(await technique.getAttribute('open')===null)await technique.locator(':scope > summary').click();
@@ -1110,6 +1351,10 @@ async function importsJourney(r,page,lang,width){
   await settledReload(page);await page.getByRole('button',{name:t('טעינת הטיוטה השמורה'),exact:true}).click();await page.getByRole('alertdialog').getByRole('button',{name:t('טעינת הטיוטה'),exact:true}).click();
   assert.deepEqual((await json(page,'/api/care/draft?client='+a)).draft.items,draft.draft.items);
   const review=page.getByRole('button',{name:new RegExp(t('בדיקת כל ימי התוכנית לפני פרסום').replace(/[.*+?^${}()|[\]\\]/g,'\\$&'))});
+  // Draft data can be available before the editor mounts. evaluateAll takes an
+  // immediate snapshot, and the equipment fields may be inside collapsed details.
+  const equipmentInputs=review.locator('xpath=ancestor::form').locator('input[type=number][min=\"0.01\"][max=\"50\"]');
+  await equipmentInputs.first().waitFor({state:'attached'});
   if(format==='csv'){
    const target=page.getByRole('textbox',{name:lang==='he'?'RPE יעד לסט 1':'RPE target for set 1',exact:true}).first();
    const ancestors=await page.locator('input[data-program-decimal="0"]').first().locator('xpath=ancestor::details').all();
@@ -1125,7 +1370,7 @@ async function importsJourney(r,page,lang,width){
    await target.fill('7,0');await target.blur();
    assert.equal(await target.inputValue(),'7');
   }
-  const equipment=await review.locator('xpath=ancestor::form').locator('input[type=number][min=\"0.01\"][max=\"50\"]').evaluateAll(inputs=>inputs.map(input=>{const value=input.value;const checks=[0.25,1.25,2.5,5,50,0,51].map(n=>{input.value=String(n);return input.checkValidity()});input.value=value;return checks}));
+  const equipment=await equipmentInputs.evaluateAll(inputs=>inputs.map(input=>{const value=input.value;const checks=[0.25,1.25,2.5,5,50,0,51].map(n=>{input.value=String(n);return input.checkValidity()});input.value=value;return checks}));
   assert.ok(equipment.length>0,'equipment increments are present');
   assert.ok(equipment.every(checks=>JSON.stringify(checks)===JSON.stringify([true,true,true,true,true,false,false])),'standard fractional equipment increments are valid while out-of-range values remain blocked');
   const invalid=await review.locator('xpath=ancestor::form').locator('input:invalid').evaluateAll(inputs=>inputs.map(input=>({label:input.closest('label')?.textContent,value:input.value,required:input.required})));
@@ -1273,15 +1518,21 @@ try{
     if(response.headers.getSetCookie().length)headers['set-cookie']=response.headers.getSetCookie().join('\n');
     await route.fulfill({status:response.status,headers,body});
    }catch(error){if(!closing){report.transportErrors.push(String(error));await route.abort().catch(()=>{});}}});
-   page=await context.newPage();page.setDefaultTimeout(20000);page.on('pageerror',e=>{report.browserErrors.push(e.message);console.error('PILOT pageerror',stage,page.url(),e.message);});page.on('console',message=>{if(message.type()==='error'&&!message.text().includes('status of'))console.error('PILOT browser console',message.text());});page.on('response',response=>{if(response.status()>=400)console.error('PILOT HTTP',response.status(),new URL(response.url()).pathname);});
+   page=await context.newPage();
+   page.once('crash',()=>{
+    crashedPages.add(page);
+    (report.crashes??=[]).push({stage,engine,lang,width});
+    console.error('PILOT renderer crash',stage,engine,lang,width);
+   });
+   page.setDefaultTimeout(20000);page.on('pageerror',e=>{report.browserErrors.push(e.message);console.error('PILOT pageerror',stage,page.url(),e.message);});page.on('console',message=>{if(message.type()==='error'&&!message.text().includes('status of'))console.error('PILOT browser console',message.text());});page.on('response',response=>{if(response.status()>=400)console.error('PILOT HTTP',response.status(),new URL(response.url()).pathname);});
    if(!workoutOnly)await languageWithoutStorage(context,r,lang,width);
    const owner=r.actor('owner');await owner.login();const {sessionId}=await workoutJourney(r,page,lang,width,owner,draftGate);if(!workoutOnly){await importsJourney(r,page,lang,width);
    await rolesAndCalendar(r,page,owner,sessionId,lang,width);}
    await settleDocument(page);assert.deepEqual((await r.calendarState()).blocked,[]);await saveReport();
-  }catch(e){report.failures.push({stage,message:String(e),classification:'UNCLASSIFIED: inspect failure and real handler evidence before assigning cause'});await saveReport();console.error('PILOT FAILED',stage,String(e));if(page)console.error('PILOT alerts',await page.getByRole('alert').allTextContents());if(page)await page.screenshot({path:resolve(evidence,'failure-'+lang+'.png'),fullPage:true}).catch(()=>{});throw e;}
+  }catch(e){report.failures.push({stage,message:String(e),classification:'UNCLASSIFIED: inspect failure and real handler evidence before assigning cause'});await saveReport();console.error('PILOT FAILED',stage,String(e));if(page)console.error('PILOT alerts',await diagnostic(()=>page.getByRole('alert').allTextContents()));if(page)await page.screenshot({path:resolve(evidence,'failure-'+lang+'.png'),fullPage:true}).catch(()=>{});throw e;}
   finally{closing=true;draftGate?.second.resolve();draftGate?.third.resolve();await page?.close();await context?.unrouteAll({behavior:'wait'});await context?.close();await transport?.close();await runtime.close();}
  }
  const mobileBackChecks=workoutOnly?0:matrix.filter(({width})=>width<=760).length;
- assert.equal(report.checks.length,((workoutOnly?1:7)+(mobileTouch&&!deloadScenario?1:0))*matrix.length+mobileBackChecks,'every selected journey must complete');assert.deepEqual(report.transportErrors,[]);assert.deepEqual(report.browserErrors,[]);assert.deepEqual(report.externalRequests,[]);check('all browser requests local; no browser JavaScript errors');await saveReport();
+ assert.equal(report.checks.length,((workoutOnly?1:7)+(mobileTouch&&!deloadScenario?1:0))*matrix.length+mobileBackChecks,'every selected journey must complete');assert.deepEqual(report.crashes??[],[]);assert.deepEqual(report.transportErrors,[]);assert.deepEqual(report.browserErrors,[]);assert.deepEqual(report.externalRequests,[]);check('all browser requests local; no browser JavaScript errors');await saveReport();
 }catch(error){if(!report.failures.length)report.failures.push({stage,message:String(error),classification:'UNCLASSIFIED: inspect failure and real handler evidence before assigning cause'});await saveReport();throw error;}
 finally{await browser?.close();}

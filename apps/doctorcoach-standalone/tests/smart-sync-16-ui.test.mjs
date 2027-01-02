@@ -4,14 +4,17 @@ import vm from 'node:vm';
 import ts from 'typescript';
 import * as jsx from 'react/jsx-runtime';
 import {readFileSync} from 'node:fs';
-import {prepareQueuedSet,matchQueuedSet,serverSetForQueue} from '../lib/workout-sync.ts';
-import {defaultPrescription,updateSet,formatDate} from '../lib/training.ts';
+import {effortName,effortValue} from '../lib/effort.ts';
+import {fromKg} from '../lib/load-units.ts';
+import {queuedSetUnits,prepareQueuedSet,matchQueuedSet,serverSetForQueue} from '../lib/workout-sync.ts';
+import {defaultPrescription,updateSet,formatDate,unitLabels} from '../lib/training.ts';
 const source=ts.transpileModule(readFileSync(new URL('../components/workout-sync-status.tsx',import.meta.url),'utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS,jsx:ts.JsxEmit.ReactJSX}}).outputText;
 const item={...defaultPrescription('bench'),occurrenceId:'slot',name:'Bench',sets:1,results:[{done:false,amount:8,weight:20}]};
-const session={id:'session',status:'active',items:[item],version:1};
+const session={id:'session',status:'active',startedAt:'2026-12-15T10:00:00Z',before:0,items:[item],version:1};
 const q=prepareQueuedSet('owner',session,{action:'set',exerciseId:'bench',occurrenceId:'slot',setIndex:0,done:true,amount:8,weight:30,actualRpe:7});
-function render(language,patch={}){const exports={},calls=[],controller={auth:'ready',feed:{ownerId:'owner',active:session},queuedSets:[q],offline:true,syncIssue:false,busy:false,refresh:async()=>calls.push('refresh'),discardQueuedSet:async q=>calls.push(q.key),...patch};
- const mocks={'../lib/training':{formatDate},'react/jsx-runtime':jsx,'./language-provider':{useLanguage:()=>({language})},'../lib/workout-sync':{matchQueuedSet,serverSetForQueue},'lucide-react':new Proxy({},{get:()=>()=>null})};
+function render(language,patch={},displayUnit='kg'){const exports={},calls=[],controller={auth:'ready',feed:{ownerId:'owner',active:session},queuedSets:[q],offline:true,syncIssue:false,busy:false,refresh:async()=>calls.push('refresh'),discardQueuedSet:async q=>calls.push(q.key),...patch};
+ const mocks={'./load-unit-picker':{useLoadUnit:()=>displayUnit},'../lib/load-units':{fromKg},
+  '../lib/effort':{effortName,effortValue},'../lib/training':{formatDate,unitLabels},'react/jsx-runtime':jsx,'./language-provider':{useLanguage:()=>({language})},'../lib/workout-sync':{queuedSetUnits,matchQueuedSet,serverSetForQueue},'lucide-react':new Proxy({},{get:()=>()=>null})};
  vm.runInNewContext(source,{exports,require:k=>mocks[k],window:{confirm:()=>true}});
  const tree=exports.WorkoutSyncStatus({controller});
  const children=n=>!n||typeof n!=='object'?[]:[n,...[n.props?.children].flat(Infinity).flatMap(children)];
@@ -44,7 +47,7 @@ for(const language of ['he','en'])test('conflict comparison is scoped to the sam
 });
 
 for(const language of ['he','en'])test('offline conflict compares the completed workout even after another workout starts '+language,()=>{
- const completed={...session,status:'completed',startedAt:'2026-12-15T10:00:00Z',finishedAt:'2026-12-15T11:00:00Z',
+ const completed={...session,status:'completed',finishedAt:'2026-12-15T11:00:00Z',
   items:updateSet(session.items,{exerciseId:'bench',occurrenceId:'slot',setIndex:0,done:true,amount:8,weight:56,actualRpe:9,painDuring:2})};
  const current={...session,id:'next',items:[{...item,name:'Next bench',results:[{done:true,amount:8,weight:99}]}]};
  const compare=(active,history,ownerId='owner')=>render(language,{offline:false,feed:{ownerId,active,history},syncIssue:true});
@@ -59,6 +62,7 @@ for(const language of ['he','en'])test('offline conflict compares the completed 
  }
  assert.equal(compare(null,[completed],'other').tree,null);
  for(const history of [[],[{...completed,id:'other'}],[{...completed,status:'cancelled'}],
+    [{...completed,startedAt:'2026-12-15T09:00:00Z'}],[{...completed,before:3}],
     [{...completed,items:[{...completed.items[0],occurrenceId:'other-slot'}]}],
     [{...completed,items:[{...completed.items[0],effortScale:'rir'}]}]]){
   assert.doesNotMatch(compare(current,history).text,/Bench|56 kg|99 kg|2026/);
@@ -106,4 +110,18 @@ for(const language of ['he','en'])test('a stalled local read offers retry withou
  assert.equal(render(language,{...state,auth:'required'}).tree,null);
  assert.equal(render(language,{...state,storageRetry:false}).tree,null);
  assert.equal(render(language,{...state,busy:true}).nodes.find(n=>n.props?.['data-storage-retry']).props.disabled,true);
+});
+
+for(const language of ['he','en'])test('review keeps the original units and distinguishes close weights '+language,()=>{
+ const exercise={...item,unit:'minutes',effortScale:'rir',targetRpe:8,load:{sourceValue:20,sourceUnit:'kg',basis:'per-side'}};
+ const original={...session,items:[exercise]};
+ const edit={action:'set',exerciseId:'bench',occurrenceId:'slot',setIndex:0,done:true,amount:8,weight:30,actualRpe:10};
+ const queued=prepareQueuedSet('owner',original,edit);
+ const compare=active=>render(language,{queuedSets:[queued],offline:false,feed:{ownerId:'owner',active},syncIssue:true},'lb').text.replace(/\s+/g,' ');
+ const changed={...original,items:updateSet(original.items,{...edit,weight:30.000001,actualRpe:9.5})};
+ const close=compare(changed);
+ assert.match(close,/30 kg.*RIR 2.*RIR 0.*30\.000001 kg.*RIR 2.*RIR 0\.5/);
+ const replaced=compare({...session,items:[{...item,name:'Replacement'}]});
+ assert.ok(replaced.includes(language==='he'?'66.1387 lb לכל צד × 8 דקות':'66.1387 lb per side × 8 minutes'),replaced);
+ assert.doesNotMatch(replaced,/Replacement|RPE/);
 });

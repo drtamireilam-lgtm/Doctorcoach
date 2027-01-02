@@ -28,7 +28,21 @@ test('OAuth fixtures run concurrently while the former fixed port is occupied',a
   for(const result of results){
    assert.equal(result.code,0,result.stderr);
    const report=JSON.parse(result.stdout);
-   assert.equal(report.checks.length,8);
+   assert.equal(report.checks.length,22);
+   assert.ok(report.checks.some(check=>check.startsWith('HE/EN mobile link denial')));
+   assert.ok(report.checks.some(check=>check.startsWith('HE/EN mobile delayed lock')));
+   assert.ok(report.checks.some(check=>check.startsWith('HE/EN mobile account link timeout')));
+   assert.ok(report.checks.some(check=>check.startsWith('HE/EN mobile OAuth completion after simulated Back')));
+   assert.ok(report.checks.some(check=>check.startsWith('HE/EN mobile OAuth completion timeout')));
+   assert.ok(report.checks.some(check=>check.startsWith('HE/EN mobile verification timeout')));
+   assert.ok(report.checks.some(check=>check.startsWith('HE/EN mobile registration timeout')));
+   assert.ok(report.checks.some(check=>check.startsWith('HE/EN Back with blocked history writes and absent timing')));
+   assert.ok(report.checks.some(check=>check.startsWith('HE/EN simulated cached-page')));
+   assert.ok(report.checks.some(check=>check.startsWith('HE/EN browser history')));
+   assert.ok(report.checks.some(check=>check.startsWith('HE/EN Back to a different registration panel')));
+   assert.ok(report.checks.some(check=>check.startsWith('HE/EN browser reload')));
+   assert.ok(report.checks.some(check=>check.startsWith('HE/EN language navigation')));
+   assert.ok(report.checks.some(check=>check.startsWith('HE/EN retry after discovery outage')));
    assert.ok(report.checks.some(check=>check.startsWith('HE/EN email codes retain leading zeros')));
    assert.ok(report.checks.some(check=>check.startsWith('HE/EN startup retries')));
    assert.ok(report.checks.some(check=>check.startsWith('stalled Google and Apple')));

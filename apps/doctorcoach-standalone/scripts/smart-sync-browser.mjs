@@ -8,10 +8,21 @@ import {resolve,join} from 'node:path';
 import {randomUUID} from 'node:crypto';
 import {createServer} from 'vite';
 import react from '@vitejs/plugin-react';
-import {chromium} from '@playwright/test';
+import {chromium,expect} from '@playwright/test';
 import {platform,client,coach} from '../tests/platform-db.mjs';
 import {completedWorkoutCorrectionStore} from '../lib/completed-workout-correction-store.ts';
-import {defaultPrescription} from '../lib/training.ts';
+import {defaultPrescription,updateSet} from '../lib/training.ts';
+import {prepareQueuedSet,matchQueuedSet} from '../lib/workout-sync.ts';
+// Wait for the result of the IndexedDB read, not the Promise returned by
+// an async browser predicate. Leaving the page early can abort the draft put.
+async function waitForDraft(page,read,arg,{timeout=30000}={}){
+ let value;
+ await expect.poll(async()=>{
+  value=await page.evaluate(read,arg);
+  return value;
+ },{timeout,intervals:[25,50,100]}).toBeTruthy();
+ return value;
+}
 const language=process.env.DC_SYNC_LANGUAGE??'he';assert.ok(['he','en'].includes(language));
 const runtime=resolve('.sites-runtime');await mkdir(runtime,{recursive:true});
 const dir=await mkdtemp(join(runtime,'smart-sync-')),cleanup=[];
@@ -25,7 +36,7 @@ const prescription={...defaultPrescription('bench'),occurrenceId:'synthetic-slot
 await f.training.savePlan(client.userId,prescription);
 const started=await f.training.start(client.userId,{requestId:randomUUID(),before:0});
 await writeFile(join(dir,'index.html'),'<html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><div id="root"></div><script type="module" src="/main.tsx"></script></html>');
-await writeFile(join(dir,'main.tsx'),`import React from 'react';import {createRoot} from 'react-dom/client';import {useTraining} from '../../hooks/use-training';import {WorkoutSyncStatus} from '../../components/workout-sync-status';import {WorkoutWorkspace} from '../../components/training-workspace';import {LanguageProvider,Localize} from '../../components/language-provider';import * as cache from '../../lib/workout-sync-cache';import {loadWorkoutDrafts} from '../../lib/workout-draft-cache';
+await writeFile(join(dir,'main.tsx'),`import React from 'react';import {createRoot} from 'react-dom/client';import {useTraining} from '../../hooks/use-training';import {WorkoutSyncStatus} from '../../components/workout-sync-status';import {TrainingDashboard,WorkoutWorkspace} from '../../components/training-workspace';import {LanguageProvider,Localize} from '../../components/language-provider';import * as cache from '../../lib/workout-sync-cache';import {loadWorkoutDrafts} from '../../lib/workout-draft-cache';
 import {CompletedWorkoutCorrection} from '../../components/completed-workout-correction';
 import {WorkoutFollowupForm} from '../../components/workout-context';
 import {HomeWorkoutFollowup} from '../../components/home-workout-followup';
@@ -33,6 +44,7 @@ const checkinId=new URLSearchParams(location.search).get('checkin');
 const correctId=new URLSearchParams(location.search).get('correct');
 const onDraftChange=dirty=>{window.__workoutDirty=dirty;};
 function App(){const c=useTraining();window.__sync=c;window.__cache=cache;window.__drafts=loadWorkoutDrafts;
+ if(new URLSearchParams(location.search).has('dashboard'))return c.auth==='ready'?<TrainingDashboard controller={c} go={()=>false}/>:null;
  if(checkinId==='home'){
   return c.auth==='ready'&&c.feed.ownerId&&!c.feed.active?<HomeWorkoutFollowup key={'home-followup:'+c.feed.ownerId} controller={c} go={()=>false}/>:null;
  }
@@ -120,20 +132,60 @@ try{
  await page.goto(origin+'/?lang='+language);await page.waitForFunction(()=>window.__sync?.auth==='ready'&&window.__sync.feed.active?.id);
  const patch=async(index,weight)=>page.evaluate(async({index,weight})=>{const c=window.__sync,item=c.feed.active.items[0];return !!await c.patch({action:'set',exerciseId:item.exerciseId,occurrenceId:item.occurrenceId,setIndex:index,done:true,amount:8,weight,actualRpe:7,weightSource:'manual',targetRpe:8,autoNextLoad:false});},{index,weight});
  await context.setOffline(true);await page.waitForFunction(()=>window.__sync.offline);
+ // Delay delivery of a single lock before an offline save. A late callback
+ // must not enqueue the old weight after the user regains control.
+ await page.evaluate(()=>{
+  const request=navigator.locks.request.bind(navigator.locks);
+  navigator.locks.request=(name,options,run)=>{
+   if(!name.startsWith('dc-workout:'))return request(name,options,run);
+   navigator.locks.request=request;
+   return new Promise(resolve=>{
+    window.grantLateWorkoutLock=async()=>resolve(await run({name}));
+   });
+  };
+ });
+ const firstAttempt=patch(0,30);
+ await page.waitForFunction(()=>window.grantLateWorkoutLock&&window.__sync.busy,null,{timeout:5000});
+ await page.waitForFunction(()=>!window.__sync.busy,null,{timeout:6000});
+ assert.equal(await firstAttempt,false);
+ await page.evaluate(()=>window.grantLateWorkoutLock());
+ assert.equal(await page.evaluate(async()=>(await window.__cache.queuedWorkoutSets('client')).length),0);
+ assert.equal(writes,0);
  assert.equal(await patch(0,31.25),true);await page.waitForFunction(()=>window.__sync.queuedSets.length===1);
+ assert.equal(await page.evaluate(()=>window.__sync.queuedSets[0].desired.weight),31.25);
+ console.log('PASS: delayed workout lock ignored the stale 30 kg attempt and queued only the manual 31.25 kg retry.',language);
  assert.equal(await patch(1,32.5),true);await page.waitForFunction(()=>window.__sync.queuedSets.length===2);
  assert.equal(writes,0);assert.equal((await f.training.feed(client.userId)).active.completedSets,0);
  assert.equal(await page.locator('[data-completed-summary]').count(),2);
  const labels=await page.locator('[data-completed-summary] strong').allTextContents();assert.equal(labels.filter(label=>label.includes(language==='he'?'נשמר במכשיר — ממתין לסנכרון':'Saved on device — pending sync')).length,2);
  assert.equal(await page.getByRole('button',{name:language==='he'?'סיום ושמירת אימון':'Finish and save workout'}).isDisabled(),true);
  const queue=await page.evaluate(async()=>({own:(await window.__cache.queuedWorkoutSets('client')).length,other:(await window.__cache.queuedWorkoutSets('other')).length}));assert.deepEqual(queue,{own:2,other:0});
+ // A shared device receives the new account's headers just before losing
+ // connectivity. Simulate a broken response stream while both sets are local.
+ assert.equal(await page.evaluate(async()=>{
+  const original=window.fetch;
+  window.fetch=async(url,init)=>{
+   if(url!=='/api/training/bootstrap')return original(url,init);
+   const broken=new ReadableStream({pull(controller){controller.error(new TypeError('connection lost'));}});
+   return new Response(broken,{headers:{'Content-Type':'application/json','X-DC-Training-Owner':'other'}});
+  };
+  try{return await window.__sync.refresh();}finally{window.fetch=original;}
+ }),false);
+ await page.waitForFunction(()=>window.__sync.auth==='required'&&!window.__sync.busy);
+ assert.equal(await page.locator('.dc-workout-sync-entry,.set-save,[data-completed-summary]').count(),0);
+ assert.deepEqual(await page.evaluate(async()=>[
+  window.__sync.feed.active,window.__sync.queuedSets.length,
+  (await window.__cache.queuedWorkoutSets('client')).length,(await window.__cache.queuedWorkoutSets('other')).length
+ ]),[null,0,2,0]);
+ assert.equal(writes,0);
+ console.log('PASS: changed owner with interrupted body hid the workout and retained both offline sets.');
  // Close the page without reconnecting. Fresh authenticated load replays the durable queue.
  await page.close();await context.setOffline(false);const reload=await context.newPage();
  // The owner returns after access expired. Only confirmed sets count.
  await reload.route('**/api/training/bootstrap',async route=>route.fulfill({json:{
   program:{...program,access:{...program.access,canStart:false,canBuild:false}},
   feed:await f.training.feed(client.userId),logs:[],favorites:[]
- }}),{times:1});
+ }}),{times:2});
  await reload.goto(origin+'/?lang='+language);
  await reload.waitForFunction(()=>window.__sync?.workoutAccessPaused&&!window.__sync.busy);
  assert.equal(writes,0);
@@ -141,6 +193,20 @@ try{
  assert.match(await reload.locator('.workout-summary').innerText(),/0\s*\/\s*3/);
  assert.equal(await reload.locator('.dc-workout-sync-entry').count(),2);
  assert.equal(await reload.evaluate(async()=>(await window.__cache.queuedWorkoutSets('client')).length),2);
+ // The first recheck returns a successful response without an access decision.
+ await reload.route('**/api/training/bootstrap',async route=>route.fulfill({json:{
+  program:{...program,access:undefined},feed:await f.training.feed(client.userId),logs:[],favorites:[]
+ }}),{times:1});
+ await reload.locator('[data-access-paused]').getByRole('button',{name:language==='he'?'בדיקת גישה מחדש':'Recheck access'}).click();
+ await reload.waitForFunction(()=>window.__sync.auth==='error'&&!window.__sync.busy);
+ assert.equal(await reload.evaluate(()=>window.__sync.workoutAccessPaused),true);
+ assert.equal(await reload.locator('.set-save').count(),0);
+ assert.equal(await reload.evaluate(async()=>(await window.__cache.queuedWorkoutSets('client')).length),2);
+ assert.equal(writes,0);
+ console.log('PASS: incomplete access recheck kept both paused sets in IndexedDB without replay.',language);
+ // A complete read still shows the pause until access is restored.
+ assert.ok(await reload.evaluate(()=>window.__sync.refresh()));
+ await reload.waitForFunction(()=>window.__sync.auth==='ready'&&window.__sync.workoutAccessPaused&&!window.__sync.busy);
  // On recheck access is restored, then the cookie switches before the first queued PATCH.
  // Simulate a network stall after the sign-out status has already arrived.
  holdSignOut=true;
@@ -378,7 +444,7 @@ try{
  assert.equal(await reload.locator('.set-line').count(),0);
  // Hold a valid read across suspension, with and without session expiry.
  // The pre-suspension read must not repopulate the signed-out workout.
- for(const boundary of ['same account','visibility','pagehide','pageshow','focus','refocus']){
+ for(const boundary of ['same account','visibility','pagehide','pageshow','focus','refocus','ignores abort']){
   const initialReads=reads;
   denied=false;
   assert.equal(await reload.evaluate(()=>window.__sync.refresh()),true);
@@ -392,6 +458,17 @@ try{
    await route.fulfill({response});
   },{times:1});
   await reload.evaluate(boundary=>{
+   if(boundary==='ignores abort'){
+    // Keep the first transport alive on the old connection, even after
+    // pageshow aborts it. The next GET must check the current session.
+    const original=window.fetch;
+    window.fetch=(url,init)=>{
+     if(url!=='/api/training/bootstrap')return original(url,init);
+     window.fetch=original;
+     window.__lateRead=original(url,{...init,signal:null});
+     return window.__lateRead;
+    };
+   }
    if(boundary==='refocus')window.dispatchEvent(new Event('focus'));
    else window.__oldRead=window.__sync.refresh();
   },boundary);
@@ -419,6 +496,9 @@ try{
    return window.__sync.resumeStatus;
   },boundary);
   try{await revalidated;}finally{release();}
+  if(boundary==='ignores abort'){
+   assert.equal(await reload.evaluate(async()=> (await window.__lateRead).status),200);
+  }
   assert.equal(covered,'checking');
   if(boundary!=='refocus')assert.equal(await reload.evaluate(()=>window.__oldRead),false,'stale response accepted after '+boundary);
   await reload.waitForFunction(auth=>window.__sync.auth===auth&&!window.__sync.busy,denied?'required':'ready',{timeout:5000});
@@ -773,7 +853,7 @@ try{
   const {ownerId,active}=window.__sync.feed;
   return (await window.__drafts(ownerId,active.id)).map(d=>d.fields.weight);
  });
- await editing.waitForFunction(async()=>{const {ownerId,active}=window.__sync.feed;return (await window.__drafts(ownerId,active.id)).some(d=>d.fields.weight===82.125&&!d.reviewWeight);},null,{timeout:5000});
+ await waitForDraft(editing,async()=>{const {ownerId,active}=window.__sync.feed;return (await window.__drafts(ownerId,active.id)).some(d=>d.fields.weight===82.125&&!d.reviewWeight);},null,{timeout:5000});
  assert.equal(await editing.evaluate(()=>window.__sync.queuedSets.length),0);
  await dialog.locator('button[type=submit]').click();
  await reload.waitForFunction(()=>!window.__sync.busy&&(!window.__sync.feed.active||window.__sync.finishDrafts?.length));
@@ -795,6 +875,7 @@ try{
  await late.waitForFunction(()=>window.__sync?.feed.active?.completedSets===3&&!window.__sync.busy);
  await late.evaluate(()=>window.dispatchEvent(new Event('offline')));
  await late.waitForFunction(()=>window.__sync.offline);
+ const lateBase=await late.evaluate(()=>window.__sync.feed.active);
  let resumeFinish;
  const finishHeld=new Promise(resolve=>{resumeFinish=resolve;});
  const finishStarted=reload.waitForRequest(r=>r.url()===origin+'/api/training'&&r.method()==='PATCH');
@@ -831,23 +912,56 @@ try{
  assert.equal(writes,9);assert.equal(committedWrites,9);
  console.log('PASS: stale finish blocked, cross-tab correction synced once, summary draft retained and corrected history verified.');
  console.log('PASS: simulated microphone denial, manual transcript, two simulated results, confirmed RIR conversion, next load and reloaded history.');
+ // A second tab's queued correction appears after we saw the finish.
+ // A same-version reply exactly matching it cannot serve as a receipt
+ // when the already displayed manual weight and effort were different.
+ {
+  const prior=history[0],item=prior.items[0];
+  const edit={action:'set',exerciseId:item.exerciseId,occurrenceId:item.occurrenceId,setIndex:2,done:true,
+   amount:8,weight:90,actualRpe:9,weightSource:'manual',targetRpe:8,autoNextLoad:false};
+  const entry=prepareQueuedSet(client.userId,lateBase,edit);
+  const changed={...prior,items:updateSet(prior.items,edit)};
+  assert.equal(matchQueuedSet(entry,client.userId,changed),'acknowledged');
+  assert.ok(await reload.evaluate(q=>window.__cache.queueWorkoutSet(q),entry));
+  await reload.route('**/api/training/bootstrap',async route=>{
+   const response=await route.fetch(),data=await response.json();
+   data.feed.history=data.feed.history.map(row=>row.id===changed.id?changed:row);
+   await route.fulfill({response,json:data});
+  },{times:1});
+  assert.ok(await reload.evaluate(()=>window.__sync.refresh()));
+  await reload.waitForFunction(id=>window.__sync.syncIssue&&!window.__sync.feed.history.some(row=>row.id===id),prior.id,{timeout:5000});
+  assert.deepEqual(await reload.evaluate(async owner=>(await window.__cache.queuedWorkoutSets(owner)).map(q=>q.revision),client.userId),[entry.revision]);
+  // Clean up just the injected fixture and verify a clean response restores the row.
+  assert.ok(await reload.evaluate(q=>window.__cache.acknowledgeQueuedSet(q),entry));
+  assert.ok(await reload.evaluate(()=>window.__sync.refresh()));
+  await reload.waitForFunction(id=>!window.__sync.syncIssue&&window.__sync.feed.history.find(row=>row.id===id)?.items[0].results[2].weight===82.125,prior.id,{timeout:5000});
+  assert.equal(writes,9);
+  console.log('PASS: conflicting history did not retire the late IndexedDB set.',language);
+ }
  // Race a second device's save after bootstrap, just before offline replay.
  const raced=await f.training.start(client.userId,{requestId:randomUUID(),before:0});
  const isolated=await browser.newContext({viewport:{width:390,height:844}});
+ // Exercise both the shared bootstrap deadline and live writes with only
+ // AbortController available. Leave the other contexts on native timeouts.
+ await isolated.addInitScript(()=>Object.defineProperty(AbortSignal,'timeout',{value:undefined,configurable:true}));
  const review=await isolated.newPage();
  review.on('pageerror',e=>errors.push(e.message));
  await review.goto(origin+'/?lang='+language);
+ assert.equal(await review.evaluate(()=>typeof AbortSignal.timeout),'undefined');
  await review.waitForFunction(id=>window.__sync?.feed.active?.id===id&&!window.__sync.busy,raced.id);
  await review.addStyleTag({path:'app/workout-experience.css'});
  await isolated.setOffline(true);
  await review.waitForFunction(()=>window.__sync.offline);
  const row=review.locator('.set-line').first(),fields=row.locator('.smart-set-fields input:not([type=range])');
  await fields.nth(0).fill('57.125');await fields.nth(1).fill('8');await fields.nth(3).fill('7');
+ await row.locator('.smart-set-options > summary').click();
+ await row.locator('.smart-set-options [role=combobox]').first().click();
+ await review.getByRole('option',{name:'4',exact:true}).click();
  await row.locator('.set-save').click();
  await review.waitForFunction(()=>window.__sync.queuedSets.length===1&&!window.__sync.busy);
  await review.route('**/api/training',async route=>{
   const body=route.request().postDataJSON();
-  await f.training.patch(client.userId,{...body,weight:56,actualRpe:8});
+  await f.training.patch(client.userId,{...body,weight:56,actualRpe:8,painDuring:0});
   await route.continue();
  },{times:1});
  const rejected=review.waitForResponse(r=>r.request().method()==='PATCH'&&r.status()===409);
@@ -866,6 +980,19 @@ try{
  assert.ok((await summary.innerText()).includes(he?'בשרת':'On server'));
  // Retain a copy for a separate context that still has this conflict after finish.
  const historicalEdit=await review.evaluate(()=>window.__sync.queuedSets[0]);
+ assert.equal(historicalEdit.desired.painDuring,4);
+ assert.equal(await review.evaluate(()=>window.__sync.feed.active.items[0].results[0].painDuring),0);
+ // A conflicting row displays server data, but its local pain report must
+ // still prevent a load increase from the second set to the third.
+ const conflictSecond=review.locator('.set-line').nth(1);
+ const conflictEffort=conflictSecond.locator('.smart-set-fields input:not([type=range])').nth(3);
+ await conflictEffort.fill('6');
+ const conflictPreview=conflictSecond.locator('.workout-recommendation:visible');
+ await conflictPreview.waitFor({timeout:5000});
+ assert.match(await conflictPreview.innerText(),he?/דווח כאב/:/Pain reported/);
+ assert.equal(await conflictPreview.locator('[data-load-detail=practical]').count(),0);
+ await conflictEffort.fill('');
+ await conflictEffort.blur();
  assert.equal(await review.locator('.finish-card .button.primary').isDisabled(),true);
  review.once('dialog',dialog=>dialog.accept());
  await panel.getByRole('button').click();
@@ -875,6 +1002,9 @@ try{
  assert.equal(await review.evaluate(async()=>(await window.__cache.queuedWorkoutSets('client')).length),0);
  const stored=(await f.training.feed(client.userId)).active;
  assert.equal(stored.items[0].results[0].weight,56);assert.equal(stored.version,raced.version+1);
+ assert.equal(stored.items[0].results[0].painDuring,0);
+ assert.equal(stored.items[0].results[1].actualRpe??null,null);
+ console.log('PASS: conflicting device pain held the preview without overwriting server results.',language);
  assert.equal(writes,10);assert.equal(committedWrites,9);
  await review.locator('.finish-card .button.primary').click();
  const finalDialog=review.getByRole('dialog');
@@ -887,6 +1017,7 @@ try{
  assert.equal(saved.length,1);assert.equal(saved[0].completedSets,1);
  assert.equal(saved[0].items[0].results[0].weight,56);assert.equal(saved[0].items[0].results[0].actualRpe,8);
  assert.equal(writes,11);assert.equal(committedWrites,10);
+ console.log('PASS: workout load, offline replay, conflict, finish and history without AbortSignal.timeout');
  await isolated.close();
  console.log('PASS: late conflict kept 56 kg on server, showed 57.125 kg on device and discarded only the local copy.',language);
  // Save an RPE correction offline, then reopen with real IndexedDB and a fresh server read.
@@ -914,17 +1045,63 @@ try{
  await firstRow.locator('.set-save').click();
  await firstRow.locator('.completed-set-summary .set-edit:enabled').waitFor();
  assert.equal(await nextWeight.inputValue(),'105');
- // Exercise both the first write and a correction over a stored prefix.
- for(const prefix of [false,true]){
+ // Reverting the effort writes and then retires a matching snapshot.
+ // Abort the following manual correction while that cleanup is in flight.
+ {
+  const before=writes;
+  const outcome=await effortPage.evaluate(async()=>{
+   const c=window.__sync,item=c.feed.active.items[0],base={...item.results[1],targetRpe:8};
+   const first=await c.rememberSetDraft(item,1,{...base,actualRpe:7},base);
+   const put=IDBObjectStore.prototype.put;
+   let interrupted=false;
+   try{
+    IDBObjectStore.prototype.put=function(...args){
+     const request=put.apply(this,args);
+     if(this.name==='set-edits'&&args[0]?.fields?.weight===96.375){
+      interrupted=true;
+      this.transaction.abort();
+     }
+     return request;
+    };
+    const reverting=c.rememberSetDraft(item,1,base,base);
+    const manual=c.rememberSetDraft(item,1,{...base,weight:96.375,weightSource:'manual',actualRpe:7.5},base,false,undefined,{reviewActual:true,reviewWeight:true});
+    await reverting;
+    const saved=await manual;
+    const remaining=(await window.__drafts(c.feed.ownerId,c.feed.active.id)).some(d=>d.setIndex===1);
+    return {first,interrupted,saved,remaining};
+   }finally{IDBObjectStore.prototype.put=put;}
+  });
+  assert.deepEqual(outcome,{first:true,interrupted:true,saved:false,remaining:false});
+  assert.ok(await effortPage.evaluate(()=>window.__sync.refresh()));
+  await ready();
+  await nextRow.locator('[data-unstored-draft]').waitFor({timeout:5000});
+  assert.equal(await nextWeight.inputValue(),'96.375');
+  assert.equal(await nextRow.locator('.smart-set-fields input:not([type=range])').nth(3).inputValue(),'7.5');
+  await nextRow.locator('.set-entry-body > button.secondary').click({timeout:5000});
+  await nextRow.locator('[data-load-state="automatic"]').waitFor({timeout:5000});
+  assert.equal(await nextWeight.inputValue(),'105');
+  assert.equal(writes,before);
+  console.log('PASS: manual weight and effort survived local revert cleanup and an aborted put.',language);
+ }
+ // Interrupt the device transaction or the lock request before it starts.
+ for(const [prefix,abortLock] of [[false,false],[true,false],[true,true]]){
   const before=writes,input=nextRow.locator('.smart-set-fields input:not([type=range])').nth(3);
   await effortPage.evaluate(()=>window.__sync.notify(''));
   await effortPage.waitForFunction(()=>!window.__sync.notice);
   if(prefix){
    await input.fill('7');
-   await effortPage.waitForFunction(async()=> (await window.__drafts('client',window.__sync.feed.active.id))
+   await waitForDraft(effortPage,async()=> (await window.__drafts('client',window.__sync.feed.active.id))
     .some(d=>d.setIndex===1&&d.reviewActual&&d.fields.actualRpe===7));
   }
-  await effortPage.evaluate(()=>{
+  if(abortLock)await effortPage.evaluate(()=>{
+   const request=navigator.locks.request.bind(navigator.locks);
+   navigator.locks.request=(name,options,run)=>{
+    if(!name.startsWith('dc-workout-drafts:')||options.mode!=='shared')return request(name,options,run);
+    navigator.locks.request=request;
+    return Promise.reject(new DOMException('Draft lock interrupted','AbortError'));
+   };
+  });
+  else await effortPage.evaluate(()=>{
    const put=IDBObjectStore.prototype.put;
    IDBObjectStore.prototype.put=function(...args){
     const req=put.apply(this,args);
@@ -949,6 +1126,23 @@ try{
   assert.equal(await effortPage.evaluate(async()=> (await window.__drafts('client',window.__sync.feed.active.id))
    .find(d=>d.setIndex===1)?.fields.actualRpe),prefix?7:undefined);
   assert.equal(writes,before);
+  if(abortLock){
+   // A partial success followed by a good read must not restore the older 7.
+   await effortPage.route('**/api/training/bootstrap',async route=>{
+    const feed=await f.training.feed(client.userId);
+    delete feed.active;
+    await route.fulfill({json:{program,feed,logs:[],favorites:[]}});
+   },{times:1});
+   assert.equal(await effortPage.evaluate(()=>window.__sync.refresh()),false);
+   await effortPage.waitForFunction(()=>window.__sync.auth==='error'&&!window.__sync.busy);
+   assert.ok(await effortPage.evaluate(()=>window.__sync.refresh()));
+   await ready();
+   await nextRow.locator('[data-unstored-draft]').waitFor({timeout:5000});
+   assert.equal(await input.inputValue(),'7.5');
+   assert.equal(await nextWeight.inputValue(),'105');
+   assert.equal(writes,before);
+   console.log('PASS: incomplete workout read preserved unsaved 7.5 RPE over stored 7 after retry.',language);
+  }
   if(!prefix){
    // The only copy of this effort is in the open form.
    await effortPage.locator('.finish-card .danger-text').click();
@@ -967,9 +1161,9 @@ try{
   }
   await nextRow.locator('.set-entry-body > button.secondary').click({timeout:5000});
   await nextRow.locator('[data-load-state="automatic"]').waitFor({timeout:5000});
-  await effortPage.waitForFunction(async()=>!(await window.__drafts('client',window.__sync.feed.active.id)).some(d=>d.setIndex===1));
+  await waitForDraft(effortPage,async()=>!(await window.__drafts('client',window.__sync.feed.active.id)).some(d=>d.setIndex===1));
   assert.equal(writes,before);
-  console.log('PASS: reconnect kept unsaved 7.5 RPE under review',prefix?'over stored 7':'without prior draft',language);
+  console.log('PASS: reconnect kept unsaved 7.5 RPE under review',prefix?'over stored 7':'without prior draft',abortLock?'lock abort':'transaction abort',language);
  }
  // A phone can dismiss the keyboard while the private screen is covered.
  // In split view the input can blur first and the document can stay visible.
@@ -978,7 +1172,7 @@ try{
   const before=writes;
   const input=nextRow.locator('.smart-set-fields input:not([type=range])').nth(index);
   await input.fill('9');
-  await effortPage.waitForFunction(async flag=>(await window.__drafts('client',window.__sync.feed.active.id)).some(d=>d.setIndex===1&&d[flag]),marker,{timeout:5000});
+  await waitForDraft(effortPage,async flag=>(await window.__drafts('client',window.__sync.feed.active.id)).some(d=>d.setIndex===1&&d[flag]),marker,{timeout:5000});
   if(boundary==='window'){
    await input.evaluate(el=>{
     el.blur();
@@ -1022,7 +1216,7 @@ try{
   await nextRow.locator('.smart-set-options > summary').click();
   await nextRow.locator('.smart-set-options [role=combobox]').first().click();
   await effortPage.getByRole('option',{name:'4',exact:true}).click();
-  await effortPage.waitForFunction(async()=>{
+  await waitForDraft(effortPage,async()=>{
    const {ownerId,active}=window.__sync.feed;
    return (await window.__drafts(ownerId,active.id)).some(d=>d.setIndex===1&&d.fields.painDuring===4&&d.fields.weight===100);
   },null,{timeout:5000});
@@ -1037,7 +1231,7 @@ try{
   const confirm=nextRow.getByRole('button',{name:he?'ביצעתי עם 100 kg':'I used 100 kg',exact:true});
   await confirm.click({timeout:5000});
   assert.ok(await save.isEnabled());
-  await effortPage.waitForFunction(async()=>{
+  await waitForDraft(effortPage,async()=>{
    const {ownerId,active}=window.__sync.feed;
    return (await window.__drafts(ownerId,active.id)).some(d=>d.setIndex===1&&d.fields.weightSource==='manual'&&
     d.fields.painDuring===4&&d.fields.weight===100&&d.fields.amount===10);
@@ -1057,7 +1251,7 @@ try{
   await effortPage.waitForFunction(()=>window.__sync.offline);
   await nextWeight.fill('99');await fields.nth(1).fill('9');
   await actual.fill('7,');
-  await effortPage.waitForFunction(async()=>{
+  await waitForDraft(effortPage,async()=>{
    const {ownerId,active}=window.__sync.feed;
    return (await window.__drafts(ownerId,active.id)).some(d=>d.setIndex===1&&d.incompleteEffort==='actual'&&d.fields.weight===99);
   },null,{timeout:5000});
@@ -1075,7 +1269,7 @@ try{
   await skip.click();
   assert.ok(await save.isEnabled());
   assert.deepEqual(await values(),['99','9','8','']);
-  await effortPage.waitForFunction(async()=>{
+  await waitForDraft(effortPage,async()=>{
    const {ownerId,active}=window.__sync.feed;
    return (await window.__drafts(ownerId,active.id)).some(d=>d.setIndex===1&&!d.incompleteEffort&&
     d.fields.actualRpe===null&&d.fields.weight===99&&d.fields.weightSource==='manual'&&d.fields.amount===9);
@@ -1085,7 +1279,7 @@ try{
   // A click can return before the device deletion and online event settle.
   // Verify that both the controller and IndexedDB dropped the old manual
   // entry before typing a new partial effort on the same row.
-  await effortPage.waitForFunction(async()=>{
+  await waitForDraft(effortPage,async()=>{
    const c=window.__sync,{active,ownerId}=c.feed;
    if(c.offline||c.busy||!active||c.queuedSets.length||c.recoverSetDraft(active.items[0],1))return false;
    return !(await window.__drafts(ownerId,active.id)).some(d=>d.setIndex===1);
@@ -1104,7 +1298,7 @@ try{
   const load=provisional?100:105;
   assert.equal(await nextWeight.inputValue(),String(load));
   await actual.focus();await actual.pressSequentially('7,');await actual.blur();
-  await effortPage.waitForFunction(async weight=>{
+  await waitForDraft(effortPage,async weight=>{
    const {ownerId,active}=window.__sync.feed;
    return (await window.__drafts(ownerId,active.id)).some(d=>d.setIndex===1&&d.incompleteEffort==='actual'&&d.fields.weight===weight);
   },load);
@@ -1121,7 +1315,7 @@ try{
   assert.ok(await save.isDisabled());
   assert.equal(await nextWeight.inputValue(),String(load),'correcting reps during interrupted effort changed the performed weight');
   assert.equal(await nextRow.locator('[data-load-state="review"] button').count(),0);
-  await effortPage.waitForFunction(async ([weight,amount])=>{
+  await waitForDraft(effortPage,async ([weight,amount])=>{
    const {ownerId,active}=window.__sync.feed;
    return (await window.__drafts(ownerId,active.id)).some(d=>d.setIndex===1&&d.incompleteEffort==='actual'&&
     d.fields.weight===weight&&d.fields.amount===amount&&!d.reviewAmount);
@@ -1147,13 +1341,13 @@ try{
   await reps.fill('8');await reps.blur();
   assert.equal(await nextWeight.inputValue(),'100');
   await actual.fill('');
-  await effortPage.waitForFunction(async()=>{
+  await waitForDraft(effortPage,async()=>{
    const {ownerId,active}=window.__sync.feed;
    return (await window.__drafts(ownerId,active.id)).some(d=>d.setIndex===1&&d.incompleteEffort==='actual');
   },null,{timeout:5000});
   assert.equal(await nextWeight.inputValue(),'100');
   await actual.blur();
-  await effortPage.waitForFunction(async()=>{
+  await waitForDraft(effortPage,async()=>{
    const {ownerId,active}=window.__sync.feed;
    return !window.__workoutDirty&&!(await window.__drafts(ownerId,active.id)).some(d=>d.setIndex===1);
   },null,{timeout:5000});
@@ -1184,7 +1378,7 @@ try{
   await reps.blur();
   await nextRow.locator('[data-load-state="automatic"]').waitFor({timeout:4000});
   assert.equal(await nextWeight.inputValue(),'105');
-  await effortPage.waitForFunction(async()=>{
+  await waitForDraft(effortPage,async()=>{
    const {ownerId,active}=window.__sync.feed;
    return !window.__workoutDirty&&!(await window.__drafts(ownerId,active.id)).some(d=>d.setIndex===1);
   },null,{timeout:5000});
@@ -1203,7 +1397,7 @@ try{
   await effortContext.setOffline(true);
   await effortPage.waitForFunction(()=>window.__sync.offline);
   await reps.fill('12');await reps.blur();
-  await effortPage.waitForFunction(async()=>{
+  await waitForDraft(effortPage,async()=>{
    const {ownerId,active}=window.__sync.feed;
    return (await window.__drafts(ownerId,active.id)).some(d=>d.setIndex===1&&d.fields.amount===12&&!d.reviewAmount);
   });
@@ -1215,7 +1409,7 @@ try{
   const notice=nextRow.locator('[data-local-estimate][data-load-state="review"]');
   assert.match(await notice.innerText({timeout:3000}),language==='he'?/אין אומדן עדכני/:/No current estimate/);
   await reps.fill('8');await reps.blur();
-  await effortPage.waitForFunction(async()=>{
+  await waitForDraft(effortPage,async()=>{
    const {ownerId,active}=window.__sync.feed;
    return !window.__workoutDirty&&!(await window.__drafts(ownerId,active.id)).some(d=>d.setIndex===1);
   });
@@ -1235,7 +1429,7 @@ try{
   await target.fill('7');
   await checkPending();
   await target.fill(he?'7,':'7.');
-  await effortPage.waitForFunction(async()=>{
+  await waitForDraft(effortPage,async()=>{
    const {ownerId,active}=window.__sync.feed;
    return (await window.__drafts(ownerId,active.id)).some(d=>d.setIndex===1&&d.incompleteEffort==='target');
   });
@@ -1269,7 +1463,7 @@ try{
   await actual.fill('9');
   await effortPage.waitForTimeout(1400);await held();
   assert.ok(await actual.evaluate(el=>el===document.activeElement));
-  await effortPage.waitForFunction(async()=>{
+  await waitForDraft(effortPage,async()=>{
    const {ownerId,active}=window.__sync.feed;
    return (await window.__drafts(ownerId,active.id)).some(d=>d.setIndex===1&&d.reviewActual&&d.fields.actualRpe===9);
   });
@@ -1295,7 +1489,7 @@ try{
   };
   await automatic();
   assert.ok(await nextWeight.evaluate(el=>el===document.activeElement));
-  await effortPage.waitForFunction(async()=> (await window.__drafts('client',window.__sync.feed.active.id)).some(d=>d.setIndex===1&&d.fields.weight===9&&d.reviewWeight));
+  await waitForDraft(effortPage,async()=> (await window.__drafts('client',window.__sync.feed.active.id)).some(d=>d.setIndex===1&&d.fields.weight===9&&d.reviewWeight));
   await effortPage.reload();await ready();
   await nextRow.locator('.unsaved-note').filter({hasText:he?'בדקו את המשקל':'Check the weight'}).waitFor();
   await nextWeight.focus();await nextWeight.blur();
@@ -1319,7 +1513,7 @@ try{
   await input.fill('1');
   const pendingCorrection=async([key,flag])=>
    (await window.__drafts('client',window.__sync.feed.active.id)).some(d=>d.setIndex===0&&d.fields[key]===1&&d[flag]);
-  await effortPage.waitForFunction(pendingCorrection,[field,marker]);
+  await waitForDraft(effortPage,pendingCorrection,[field,marker]);
   // Explicitly exercise keyboard dismissal just before a canceled reload,
   // while the window retains focus. Let the blur task run before inspecting storage.
   await input.evaluate(async el=>{
@@ -1362,7 +1556,7 @@ try{
   await firstFields.nth(3).pressSequentially(',');
   await firstFields.nth(3).blur();
   assert.ok(await firstRow.locator('.set-save').isDisabled());
-  await effortPage.waitForFunction(async()=> (await window.__drafts('client',window.__sync.feed.active.id)).some(d=>d.setIndex===0));
+  await waitForDraft(effortPage,async()=> (await window.__drafts('client',window.__sync.feed.active.id)).some(d=>d.setIndex===0));
   await effortPage.waitForTimeout(1150);
   assert.equal(writes,priorWrites);
   await effortPage.reload();await ready();
@@ -1383,6 +1577,20 @@ try{
  }
  async function offlineCorrection(actual,expected,source){
   const beforeWrites=writes;
+  // Simulate denied lock access with real IndexedDB. Deny only during
+  // offline editing for the automatic case and during replay for manual.
+  await effortPage.evaluate(automatic=>{
+   const request=navigator.locks.request.bind(navigator.locks);
+   window.deniedWorkoutLocks=[];
+   navigator.locks.request=(name,...args)=>{
+    const denied=automatic?!navigator.onLine:navigator.onLine;
+    if(denied&&name.startsWith('dc-workout')){
+     window.deniedWorkoutLocks.push(name.split(':')[0]);
+     return Promise.reject(new DOMException('Locks unavailable','SecurityError'));
+    }
+    return request(name,...args);
+   };
+  },source==='automatic');
   await effortContext.setOffline(true);
   await effortPage.waitForFunction(()=>window.__sync.offline);
   if(source==='automatic'){
@@ -1390,12 +1598,12 @@ try{
    // leave a phantom draft blocking the correction on reconnect.
    const effort=nextRow.locator('.smart-set-fields input:not([type=range])').nth(3);
    await effort.fill('9');
-   await effortPage.waitForFunction(async()=>{
+   await waitForDraft(effortPage,async()=>{
     const {ownerId,active}=window.__sync.feed;
     return (await window.__drafts(ownerId,active.id)).some(d=>d.setIndex===1&&d.reviewActual);
    });
    await effort.fill('');await effort.blur();
-   await effortPage.waitForFunction(async()=>{
+   await waitForDraft(effortPage,async()=>{
     const {ownerId,active}=window.__sync.feed;
     return !(await window.__drafts(ownerId,active.id)).some(d=>d.setIndex===1);
    },null,{timeout:5000});
@@ -1427,10 +1635,14 @@ try{
   assert.equal(second.weight,expected);assert.equal(second.weightSource,source);
   assert.equal(second.actualRpe,null);assert.equal(second.done,false);
   assert.equal(active.completedSets,1);assert.equal(writes,beforeWrites+1);
+  const denied=await effortPage.evaluate(()=>window.deniedWorkoutLocks);
+  assert.ok(denied.includes('dc-workout'));
+  if(source==='automatic')assert.ok(denied.includes('dc-workout-drafts'));
   await effortPage.reload();await ready();
   assert.equal(await nextWeight.inputValue(),String(expected));
   assert.equal(await nextRow.locator('[data-load-state]').getAttribute('data-load-state'),source);
   assert.equal(writes,beforeWrites+1);
+  console.log('PASS: offline RPE correction with restricted Web Locks',language,source,expected);
  }
  // Set 1's options control the estimate into set 2. Set 2's own options only affect set 3.
  {
@@ -1533,9 +1745,9 @@ try{
   await reps.blur();await effortPage.waitForTimeout(1200);await checkSaved();
   await effortContext.setOffline(true);await effortPage.waitForFunction(()=>window.__sync.offline);
   await reps.fill('7');
-  await effortPage.waitForFunction(async()=> (await window.__drafts('client',window.__sync.feed.active.id)).some(d=>d.setIndex===1&&d.fields.amount===7));
+  await waitForDraft(effortPage,async()=> (await window.__drafts('client',window.__sync.feed.active.id)).some(d=>d.setIndex===1&&d.fields.amount===7));
   await reps.fill('9000');await reps.blur();
-  await effortPage.waitForFunction(async()=> (await window.__drafts('client',window.__sync.feed.active.id)).some(d=>d.setIndex===1&&d.reviewAmount&&d.fields.amount===null));
+  await waitForDraft(effortPage,async()=> (await window.__drafts('client',window.__sync.feed.active.id)).some(d=>d.setIndex===1&&d.reviewAmount&&d.fields.amount===null));
   assert.ok(await saveAmount.isDisabled());
   await effortContext.setOffline(false);await effortPage.reload();await ready();
   await nextRow.locator('.repetition-entry [role=alert]').filter({hasText:he?'מספר שלם':'whole number'}).waitFor();
@@ -1544,7 +1756,7 @@ try{
   await reps.fill('1');
   await effortPage.waitForTimeout(1400);await checkSaved(true);
   assert.ok(await reps.evaluate(el=>el===document.activeElement));
-  await effortPage.waitForFunction(async()=> (await window.__drafts('client',window.__sync.feed.active.id)).some(d=>d.setIndex===1&&d.fields.amount===1&&d.reviewAmount));
+  await waitForDraft(effortPage,async()=> (await window.__drafts('client',window.__sync.feed.active.id)).some(d=>d.setIndex===1&&d.fields.amount===1&&d.reviewAmount));
   await effortPage.reload();await ready();
   await nextRow.locator('.unsaved-note').filter({hasText:he?'בדקו את הכמות':'Check the recorded amount'}).waitFor();
   await reps.focus();await reps.blur();await effortPage.waitForTimeout(1200);
@@ -1647,7 +1859,7 @@ try{
  await effortPage.keyboard.insertText('96,375');
  await nextWeight.press('Enter');
  assert.equal(await nextWeight.inputValue(),'96.375');
- await effortPage.waitForFunction(async()=>{
+ await waitForDraft(effortPage,async()=>{
   const {ownerId,active}=window.__sync.feed;
   const records=await window.__drafts(ownerId,active.id);
   return records.some(d=>d.setIndex===1&&d.fields.weight===96.375&&!d.reviewWeight);
@@ -1718,7 +1930,7 @@ try{
  const beforeLive=writes;
  const manualWeight=manualTab.locator('.set-line').nth(2).locator('.smart-set-fields input:not([type=range])').first();
  await manualWeight.fill('103.125');await manualWeight.blur();
- await manualTab.waitForFunction(async()=>{
+ await waitForDraft(manualTab,async()=>{
   const {ownerId,active}=window.__sync.feed;
   return (await window.__drafts(ownerId,active.id)).some(d=>d.setIndex===2&&d.fields.weight===103.125&&!d.reviewWeight);
  },null,{timeout:5000});
@@ -1770,7 +1982,7 @@ try{
   await editor.waitForFunction(()=>window.__sync.offline);
   const override=editor.locator('.set-line').nth(2).locator('.smart-set-fields input:not([type=range])').first();
   await override.fill('101.625');await override.blur();
-  await editor.waitForFunction(async()=>{
+  await waitForDraft(editor,async()=>{
    const {ownerId,active}=window.__sync.feed;
    return (await window.__drafts(ownerId,active.id)).some(d=>d.setIndex===2&&d.fields.weight===101.625&&!d.reviewWeight);
   },null,{timeout:5000});
@@ -1863,7 +2075,7 @@ try{
   await editor.waitForFunction(()=>window.__sync.offline);
   const override=editor.locator('.set-line').nth(2).locator('.smart-set-fields input:not([type=range])').first();
   await override.fill('87.625');await override.blur();
-  await editor.waitForFunction(async()=>{
+  await waitForDraft(editor,async()=>{
    const {ownerId,active}=window.__sync.feed;
    return (await window.__drafts(ownerId,active.id)).some(d=>d.setIndex===2&&d.fields.weight===87.625&&!d.reviewWeight);
   },null,{timeout:5000});
@@ -2028,6 +2240,73 @@ try{
   await tabs.close();
   console.log('PASS: finish receipt verified without a second write.',lost?'lost':'different',language);
  }
+ // A scale switch commits, but the reply contradicts the manual next load.
+ // Keep the prior confirmation until an independent read resolves the change.
+ {
+  const prior=(await f.training.feed(client.userId)).active;
+  if(prior)await f.training.patch(client.userId,{id:prior.id,version:prior.version,action:'cancel'});
+  let active=await f.training.start(client.userId,{requestId:randomUUID(),before:0});
+  const set={id:active.id,action:'set',exerciseId:'bench',occurrenceId:active.items[0].occurrenceId,amount:8,weightSource:'manual',targetRpe:8};
+  active=await f.training.patch(client.userId,{...set,version:active.version,setIndex:0,done:true,weight:100,actualRpe:6});
+  active=await f.training.patch(client.userId,{...set,version:active.version,setIndex:1,done:false,weight:103.125,actualRpe:null});
+  const tabs=await browser.newContext({viewport:{width:320,height:680},hasTouch:true});
+  const viewer=await tabs.newPage();
+  viewer.on('pageerror',e=>errors.push(e.message));
+  await viewer.goto(origin+'/?lang='+language);
+  await viewer.waitForFunction(id=>window.__sync?.feed.active?.id===id&&!window.__sync.busy,active.id);
+  const settings=viewer.locator('.workout-exercise-settings').first();
+  const selectScale=async name=>{
+   if(!await settings.evaluate(d=>d.open))await settings.locator('summary').first().click();
+   await settings.locator('button.service-select').filter({hasText:/RPE|RIR/}).click({timeout:5000});
+   await viewer.getByRole('option',{name}).click({timeout:5000});
+  };
+  const initialWrites=writes;
+  await viewer.route('**/api/training',async route=>{
+   const response=await route.fetch();
+   const body=await response.json();
+   body.session.items[0].results[1].weight=105;
+   await route.fulfill({response,json:body});
+  },{times:1});
+  await selectScale(/RIR/);
+  await viewer.waitForFunction(()=>!window.__sync.busy&&window.__sync.notice?.includes('לא התקבל אישור'),null,{timeout:5000});
+  assert.deepEqual(await viewer.evaluate(()=>window.__sync.feed.active.items),JSON.parse(JSON.stringify(active.items)));
+  await viewer.reload();
+  await viewer.waitForFunction(v=>window.__sync?.feed.active?.version===v&&!window.__sync.busy,active.version+1);
+  assert.equal(await viewer.evaluate(()=>window.__sync.feed.active.items[0].effortScale),'rir');
+  assert.equal(writes,initialWrites+1,'refresh must not resend the scale switch');
+  await selectScale(/RPE/);
+  await viewer.waitForFunction(()=>window.__sync.feed.active.items[0].effortScale==='rpe'&&!window.__sync.busy,null,{timeout:5000});
+  const saved=await viewer.evaluate(()=>window.__sync.feed.active);
+  assert.equal(saved.version,active.version+2);
+  assert.deepEqual(saved.items[0].results,JSON.parse(JSON.stringify(active.items[0].results)));
+  assert.equal(writes,initialWrites+2);
+  console.log('PASS: effort scale switch preserves manual load and actual effort after a conflicting response.',language);
+  // A set was added in the store. A contradictory reply must not convert
+  // the existing manual choice to an automatic suggestion.
+  await viewer.route('**/api/training',async route=>{
+   const response=await route.fetch();
+   const body=await response.json();
+   body.session.items[0].results[1].weightSource='automatic';
+   await route.fulfill({response,json:body});
+  },{times:1});
+  await viewer.getByRole('button',{name:language==='he'?'הוספת סט לאימון':'Add workout set',exact:true}).click({timeout:5000});
+  await viewer.waitForFunction(()=>!window.__sync.busy&&window.__sync.notice?.includes('לא התקבל אישור'),null,{timeout:5000});
+  assert.equal(writes,initialWrites+3);
+  assert.deepEqual(await viewer.evaluate(()=>window.__sync.feed.active),saved);
+  await viewer.reload();
+  await viewer.waitForFunction(v=>window.__sync?.feed.active?.version===v&&!window.__sync.busy,saved.version+1);
+  const added=await viewer.evaluate(()=>window.__sync.feed.active);
+  assert.equal(added.plannedSets,saved.plannedSets+1);
+  assert.deepEqual(added.items[0].results.slice(0,-1),saved.items[0].results);
+  await viewer.getByRole('button',{name:language==='he'?'הסרת הסט האחרון שטרם תועד':'Remove last untouched set',exact:true}).click({timeout:5000});
+  await viewer.waitForFunction(v=>window.__sync.feed.active.version===v&&!window.__sync.busy,added.version+1,{timeout:5000});
+  const restored=await viewer.evaluate(()=>window.__sync.feed.active);
+  assert.equal(restored.plannedSets,saved.plannedSets);
+  assert.deepEqual(restored.items[0].results,saved.items[0].results);
+  assert.equal(writes,initialWrites+4,'refresh must not resend the addition');
+  await tabs.close();
+  console.log('PASS: preserved the manual next load through a conflicting add-set reply, reload and removal.',language);
+ }
  // A historical correction can commit before the connection drops. A retry
  // returns the latest workout, which may contain a newer edit to the same set.
  {
@@ -2046,6 +2325,8 @@ try{
    requests.push(payload);
    const saved=await store.correct(client.userId,payload);
    if(requests.length%2===1)return route.abort('failed');
+   // Only the last synthetic response contradicts the refreshed version.
+   if(requests.length===6)saved.items[0].results[0].weight=payload.weight;
    await route.fulfill({json:saved});
   });
   await viewer.goto(origin+'/?lang='+language+'&correct='+past.id);
@@ -2090,6 +2371,31 @@ try{
    assert.equal(f.sql.prepare('SELECT count(*) AS n FROM retrospective_workout_revisions WHERE session_id=?').get(past.id).n,overwritten?2:3);
   }
   assert.equal(requests.length,4);
+  // A second device corrects the set before the lost request is retried.
+  // Refresh while the editor is open, then simulate a response carrying
+  // the old weight under the version that already confirmed 106 kg.
+  await editor.locator('button').first().click();
+  await weight.fill('104');
+  await save.click();
+  await editor.getByRole('alert').waitFor();
+  const lostEdit=requests.at(-1);
+  assert.equal(lostEdit.weight,104);
+  const updated=await store.correct(client.userId,{...lostEdit,version:lostEdit.version+1,requestId:randomUUID(),weight:106});
+  await viewer.evaluate(()=>window.__sync.refresh());
+  const current=()=>viewer.evaluate(id=>window.__sync.feed.history.find(s=>s.id===id),past.id);
+  assert.equal((await current()).items[0].results[0].weight,106);
+  assert.equal(await weight.inputValue(),'104');
+  await save.click();
+  await editor.getByRole('button',{name:language==='he'?'טעינה מחדש וביטול העריכה':'Reload and discard changes'}).waitFor({timeout:5000});
+  assert.equal(requests.length,6);
+  assert.deepEqual(requests.at(-1),lostEdit);
+  assert.equal((await current()).version,updated.version);
+  assert.equal((await current()).items[0].results[0].weight,106);
+  assert.equal(await weight.inputValue(),'104');
+  assert.ok(await save.isDisabled());
+  assert.equal(await editor.getByRole('status').count(),0);
+  assert.equal(f.sql.prepare('SELECT count(*) AS n FROM retrospective_workout_revisions WHERE session_id=?').get(past.id).n,5);
+  console.log('PASS: conflicting history retry preserved 106 kg and kept 104 kg in the editor without an extra revision.',language);
   assert.deepEqual((await f.training.feed(client.userId)).active,ongoing);
   await tabs.close();
   console.log('PASS: history correction retry distinguishes a superseded set from a confirmed edit without duplicate revisions.',language);
@@ -2228,7 +2534,82 @@ try{
  await checkSpokenEffort({browser,origin,language,training:f.training,owner:client.userId,program,prescription,writeCount:()=>writes});
  await checkSetReceipt({browser,origin,language,training:f.training,owner:client.userId,program,prescription,writeCount:()=>writes});
  await checkPartialReplay({browser,origin,language,training:f.training,owner:client.userId,program,prescription,writeCount:()=>writes});
- await checkQueueDiscard({browser,origin,language,training:f.training,owner:client.userId,program,prescription,writeCount:()=>writes});
+ {
+  // A plan edit can retain the previous load basis. Isolate the timed,
+  // per-side conflict so later total-load workouts keep their own plan.
+  const previous=f,items=program.items;
+  f=await freshFixture();
+  try{
+   await checkQueueDiscard({browser,origin,language,training:f.training,owner:client.userId,program,prescription,writeCount:()=>writes});
+  }finally{f=previous;program.items=items;}
+ }
+ // A mobile network switch can report online before the in-flight save
+ // fails. Exercise both sides of the server commit without an offline event.
+ for(const stage of ['before commit','after commit','stalled body']){
+  const committed=stage!=='before commit';
+  const previous=f,items=program.items;
+  const tab=await browser.newPage({viewport:{width:390,height:844},hasTouch:true});
+  tab.on('pageerror',e=>errors.push(e.message));
+  try{
+   f=await freshFixture();
+   program.items=[prescription];
+   await f.training.savePlan(client.userId,prescription);
+   const workout=await f.training.start(client.userId,{requestId:randomUUID(),before:0});
+   await tab.goto(origin+'/?lang='+language);
+   await tab.waitForFunction(id=>window.__sync?.feed.active?.id===id&&!window.__sync.busy,workout.id);
+   const before=writes,trace=[];
+   tab.on('request',req=>{
+    const path=new URL(req.url()).pathname;
+    if(path==='/api/training/bootstrap'||path==='/api/training')trace.push(req.method());
+   });
+   if(stage==='stalled body')await tab.evaluate(()=>{
+    // Let the real server commit and the browser receive headers, then
+    // hold the parsed receipt past the simulated mobile deadline.
+    const timeout=AbortSignal.timeout.bind(AbortSignal),deadline=new AbortController();
+    AbortSignal.timeout=ms=>ms===15000?deadline.signal:timeout(ms);
+    const read=Response.prototype.json;
+    Response.prototype.json=async function(){
+     const result=await read.call(this);
+     if(new URL(this.url).pathname!=='/api/training')return result;
+     Response.prototype.json=read;
+     AbortSignal.timeout=timeout;
+     window.dispatchEvent(new Event('online'));
+     deadline.abort();
+     return new Promise(resolve=>{window.releaseSetReceipt=()=>resolve(result);});
+    };
+   });
+   else await tab.route('**/api/training',async route=>{
+    if(committed)assert.equal((await route.fetch()).status(),200);
+    await tab.evaluate(()=>{
+     window.dispatchEvent(new Event('online'));
+     window.dispatchEvent(new Event('online'));
+    });
+    await route.abort('internetdisconnected');
+   },{times:1});
+   await tab.evaluate(()=>{
+    const c=window.__sync,item=c.feed.active.items[0];
+    window.setSave=c.patch({action:'set',exerciseId:item.exerciseId,occurrenceId:item.occurrenceId,setIndex:0,
+     done:true,weight:96.375,amount:8,weightSource:'manual',targetRpe:8,actualRpe:6,autoNextLoad:false});
+   });
+   // Finish before the 30 second background retry could hide a missed event.
+   await tab.waitForFunction(()=>{
+    const c=window.__sync;
+    return !c.offline&&!c.busy&&!c.queuedSets.length&&c.feed.active?.completedSets===1;
+   },null,{timeout:8000});
+   await tab.evaluate(async()=>{
+    await window.setSave;
+    window.releaseSetReceipt?.();
+    await new Promise(resolve=>requestAnimationFrame(()=>resolve()));
+   });
+   if(stage==='stalled body')assert.equal(await tab.evaluate(()=>typeof window.releaseSetReceipt),'function');
+   assert.deepEqual(trace,committed?['PATCH','GET']:['PATCH','GET','PATCH']);
+   assert.equal(writes,before+1);
+   const saved=(await f.training.feed(client.userId)).active,row=saved.items[0].results[0];
+   assert.deepEqual([saved.version,row.weight,row.weightSource,row.actualRpe],[workout.version+1,96.375,'manual',6]);
+   assert.equal(await tab.evaluate(async()=> (await window.__cache.queuedWorkoutSets(window.__sync.feed.ownerId)).length),0);
+   console.log('PASS: reconnect before a failed live save reconciled exactly once.',language,stage);
+  }finally{await tab.close();f=previous;program.items=items;}
+ }
  // The page is already offline before reconnect. Observe the failed PATCH
  // before checking the post-replay state, even if the queue size is unchanged.
  const reconnectWithLostReceipt=async(entry,remaining)=>{
@@ -2240,6 +2621,425 @@ try{
   assert.equal(await entry.evaluate(()=>window.__sync.syncIssue),false);
   assert.equal(await entry.locator('.dc-workout-sync [role=alert]').count(),0);
  };
+ // Continue training in a new exercise while two overrides from the first
+ // are waiting on a partial replay. Drop the reply to the new first target.
+ {
+  const previous=f,items=program.items;
+  const tab=await browser.newPage({viewport:{width:390,height:844},hasTouch:true});
+  tab.on('pageerror',e=>errors.push(e.message));
+  try{
+   f=await freshFixture();
+   program.items=[{...prescription,targetRpe:null},{...defaultPrescription('goblet'),occurrenceId:'extra',sets:3,reps:8,weight:12,targetRpe:null}];
+   for(const item of program.items)await f.training.savePlan(client.userId,item);
+   const workout=await f.training.start(client.userId,{requestId:randomUUID(),before:0});
+   const settled=()=>tab.waitForFunction(id=>window.__sync?.feed.active?.id===id&&!window.__sync.busy&&!window.__sync.queuedSets.length,workout.id,{timeout:10000});
+   await tab.goto(origin+'/?lang='+language);
+   await settled();
+   const before=writes;
+   const offline=async()=>{
+    await tab.context().setOffline(true);
+    await tab.waitForFunction(()=>window.__sync.offline&&!window.__sync.busy);
+   };
+   const queue=async(exerciseId,setIndex,targetRpe,weight,actualRpe,painDuring,count)=>{
+    await tab.evaluate(async payload=>{
+     const c=window.__sync,item=c.feed.active.items.find(i=>i.exerciseId===payload.exerciseId);
+     await c.patch({...payload,occurrenceId:item.occurrenceId,action:'set',done:true,weightSource:'manual',amount:8});
+    },{exerciseId,setIndex,targetRpe,weight,actualRpe,painDuring});
+    await tab.waitForFunction(n=>window.__sync.queuedSets.length===n&&!window.__sync.busy,count,{timeout:8000});
+   };
+   await offline();
+   await queue('bench',0,8,100,6,null,1);
+   await queue('bench',1,7.5,102,7,null,2);
+   await queue('bench',2,9,97,8,null,3);
+   await tab.route('**/api/training',async route=>{
+    if(route.request().method()!=='PATCH')return route.continue();
+    if(writes===before+1)return route.abort('failed');
+    return route.continue();
+   });
+   await reconnectWithLostReceipt(tab,2);
+   assert.equal(writes-before,1);
+   await tab.unroute('**/api/training');
+   await offline();
+   await queue('goblet',0,8,35,7,null,3);
+   await queue('goblet',1,7,36.125,8.5,3,4);
+   await tab.route('**/api/training',async route=>{
+    if(route.request().method()!=='PATCH'||writes!==before+3)return route.continue();
+    const response=await route.fetch();
+    assert.equal(response.status(),200);
+    await route.abort('failed');
+   });
+   await reconnectWithLostReceipt(tab,2);
+   assert.equal(writes-before,4);
+   await tab.unroute('**/api/training');
+   await tab.reload();await settled();
+   await tab.reload();await settled();
+   const saved=(await f.training.feed(client.userId)).active;
+   assert.deepEqual([writes-before,saved.completedSets],[5,5]);
+   assert.deepEqual(saved.items.find(i=>i.exerciseId==='bench').targetRpes,[8,7.5,9]);
+   const second=saved.items.find(i=>i.exerciseId==='goblet'),manual=second.results[1];
+   assert.deepEqual(second.targetRpes,[8,7,8]);
+   assert.deepEqual([manual.weight,manual.weightSource,manual.actualRpe,manual.painDuring],[36.125,'manual',8.5,3]);
+   console.log('PASS: new exercise during interrupted replay retained manual load, effort and pain with five writes.',language);
+  }finally{await tab.close();f=previous;program.items=items;}
+ }
+ // Each tab starts with no target. Interrupt sync after the first commit
+ // so only durable evidence can explain the new shared target on reload.
+ {
+  const previous=f,items=program.items;
+  const tabs=await browser.newContext({viewport:{width:320,height:680},hasTouch:true});
+  try{
+   f=await freshFixture();
+   program.items=[{...prescription,targetRpe:null}];
+   await f.training.savePlan(client.userId,program.items[0]);
+   const active=await f.training.start(client.userId,{requestId:randomUUID(),before:0});
+   const first=await tabs.newPage(),second=await tabs.newPage();
+   for(const tab of [first,second]){
+    tab.on('pageerror',e=>errors.push(e.message));
+    await tab.goto(origin+'/?lang='+language);
+    await tab.waitForFunction(id=>window.__sync?.feed.active?.id===id&&!window.__sync.busy,active.id);
+   }
+   const before=writes;
+   await tabs.setOffline(true);
+   const report={action:'set',exerciseId:'bench',occurrenceId:active.items[0].occurrenceId,done:true,amount:8,
+    actualRpe:6,weightSource:'manual',autoNextLoad:true,step:2.5};
+   for(const [tab,setIndex,weight,targetRpe] of [[first,0,100,8],[second,1,96.375,7.5]]){
+    await tab.waitForFunction(()=>window.__sync.offline&&!window.__sync.busy);
+    assert.equal(await tab.evaluate(()=>window.__sync.queuedSets.length),0);
+    await tab.evaluate(edit=>window.__sync.patch(edit),{...report,setIndex,weight,targetRpe});
+    await tab.waitForFunction(n=>!window.__sync.busy&&window.__sync.queuedSets.length===n,setIndex+1,{timeout:5000});
+   }
+   await first.close();
+   assert.equal(writes,before);
+   await second.route('**/api/training',async route=>{
+    const response=await route.fetch();
+    assert.equal(response.status(),200);
+    await route.abort('failed');
+   },{times:1});
+   await reconnectWithLostReceipt(second,2);
+   assert.equal(writes,before+1);
+   await second.reload();
+   await second.waitForFunction(()=>window.__sync?.feed.active?.completedSets===2&&!window.__sync.busy&&!window.__sync.queuedSets.length,null,{timeout:10000});
+   const saved=(await f.training.feed(client.userId)).active,item=saved.items[0];
+   assert.deepEqual([writes-before,saved.version,saved.completedSets],[2,active.version+2,2]);
+   assert.deepEqual(item.targetRpes,[8,7.5,8]);
+   assert.deepEqual([item.results[1].weight,item.results[1].weightSource,item.results[1].actualRpe,item.results[2].weight],
+    [96.375,'manual',6,100]);
+   assert.equal(await second.evaluate(async()=> (await window.__cache.queuedWorkoutSets(window.__sync.feed.ownerId)).length),0);
+   console.log('PASS: independent offline tabs recovered distinct RPE targets after a lost reply with exactly two writes.',language);
+  }finally{await tabs.close();f=previous;program.items=items;}
+ }
+ // Swap another movement to the same exercise as a recorded bench press.
+ // A broken reply must not silently change the original manual load.
+ {
+  const previous=f,items=program.items;
+  const tabs=await browser.newContext({viewport:{width:320,height:680},hasTouch:true});
+  try{
+   f=await freshFixture();
+   program.items=[prescription,{...defaultPrescription('goblet'),occurrenceId:'extra',sets:2,reps:8,weight:12,targetRpe:8}];
+   for(const item of program.items)await f.training.savePlan(client.userId,item);
+   let active=await f.training.start(client.userId,{requestId:randomUUID(),before:0});
+   const set={id:active.id,action:'set',exerciseId:'bench',occurrenceId:prescription.occurrenceId,amount:8,weightSource:'manual',targetRpe:8};
+   active=await f.training.patch(client.userId,{...set,version:active.version,setIndex:0,done:true,weight:100,actualRpe:6});
+   active=await f.training.patch(client.userId,{...set,version:active.version,setIndex:1,done:false,weight:103.125,actualRpe:null});
+   const viewer=await tabs.newPage();
+   viewer.on('pageerror',e=>errors.push(e.message));
+   await viewer.goto(origin+'/?lang='+language);
+   await viewer.waitForFunction(id=>window.__sync?.feed.active?.id===id&&!window.__sync.busy,active.id);
+   const before=writes;
+   await viewer.route('**/api/training',async route=>{
+    const response=await route.fetch();
+    const body=await response.json();
+    body.session.items.find(i=>i.occurrenceId===prescription.occurrenceId).results[1].weightSource='automatic';
+    await route.fulfill({response,json:body});
+   },{times:1});
+   const swap={action:'swap',exerciseId:'goblet',occurrenceId:'extra',replacementId:'bench',confirmed:true,reason:'preference'};
+   assert.equal(await viewer.evaluate(edit=>window.__sync.patch(edit),swap),null);
+   await viewer.waitForFunction(()=>!window.__sync.busy&&window.__sync.notice?.includes('לא התקבל אישור'),null,{timeout:5000});
+   assert.deepEqual(await viewer.evaluate(()=>window.__sync.feed.active.items),JSON.parse(JSON.stringify(active.items)));
+   await viewer.reload();
+   await viewer.waitForFunction(v=>window.__sync?.feed.active?.version===v&&!window.__sync.busy,active.version+1);
+   const restored=await viewer.evaluate(()=>window.__sync.feed.active);
+   assert.equal(writes,before+1);
+   assert.equal(restored.items.filter(i=>i.exerciseId==='bench').length,2);
+   const extra=restored.items.find(i=>i.occurrenceId==='extra');
+   assert.ok(extra.results.every(row=>row.weight===null&&!row.done));
+   assert.equal(extra.targetRpe,8);
+   const reverted=await viewer.evaluate(edit=>window.__sync.patch(edit),{...swap,exerciseId:'bench',replacementId:'goblet'});
+   assert.equal(reverted.items.find(i=>i.occurrenceId==='extra').exerciseId,'goblet');
+   const original=session=>session.items.find(i=>i.occurrenceId===prescription.occurrenceId).results;
+   for(const session of [restored,reverted])assert.deepEqual(original(session),JSON.parse(JSON.stringify(original(active))));
+   assert.equal(writes,before+2);
+   console.log('PASS: exercise swap and reload preserved manual load and actual effort on the original occurrence.',language);
+  }finally{await tabs.close();f=previous;program.items=items;}
+ }
+ // A cardio save can commit while its response loses a manual strength
+ // load. A fresh read must recover both reports without replaying the save.
+ {
+  const previous=f,items=program.items;
+  const tabs=await browser.newContext({viewport:{width:320,height:680},hasTouch:true});
+  try{
+   f=await freshFixture();
+   const walk={...defaultPrescription('cardio:walking'),occurrenceId:'walk'};
+   program.items=[prescription,walk];
+   for(const item of program.items)await f.training.savePlan(client.userId,item);
+   let active=await f.training.start(client.userId,{requestId:randomUUID(),before:0});
+   const save=async edit=>{active=await f.training.patch(client.userId,{id:active.id,version:active.version,...edit});};
+   const set={action:'set',exerciseId:'bench',occurrenceId:prescription.occurrenceId,amount:8,weightSource:'manual',targetRpe:8};
+   await save({...set,setIndex:0,done:true,weight:100,actualRpe:6});
+   await save({...set,setIndex:1,done:false,weight:103.125,actualRpe:null});
+   const cardio=command=>({action:'cardio',command,actionId:randomUUID(),exerciseId:walk.exerciseId,occurrenceId:walk.occurrenceId});
+   await save(cardio('start'));
+   await save(cardio('pause'));
+   const viewer=await tabs.newPage();
+   viewer.on('pageerror',e=>errors.push(e.message));
+   await viewer.goto(origin+'/?lang='+language);
+   await viewer.waitForFunction(id=>window.__sync?.feed.active?.id===id&&!window.__sync.busy,active.id);
+   const before=writes;
+   await viewer.route('**/api/training',async route=>{
+    const response=await route.fetch();
+    const body=await response.json();
+    body.session.items.find(i=>i.exerciseId==='bench').results[1].weightSource='automatic';
+    await route.fulfill({response,json:body});
+   },{times:1});
+   const finish={...cardio('finish'),metrics:{durationSeconds:600,rpe:6.5}};
+   assert.equal(await viewer.evaluate(edit=>window.__sync.patch(edit),finish),null);
+   await viewer.waitForFunction(()=>!window.__sync.busy&&window.__sync.notice?.includes('לא התקבל אישור'),null,{timeout:5000});
+   assert.deepEqual(await viewer.evaluate(()=>window.__sync.feed.active.items),JSON.parse(JSON.stringify(active.items)));
+   await viewer.reload();
+   await viewer.waitForFunction(v=>window.__sync?.feed.active?.version===v&&!window.__sync.busy,active.version+1);
+   const restored=await viewer.evaluate(()=>window.__sync.feed.active);
+   const report=restored.items.find(i=>i.occurrenceId==='walk').cardioResult;
+   assert.equal(report.status,'completed');
+   assert.equal(report.metrics.rpe,6.5);
+   assert.equal(report.actionIds.filter(id=>id===finish.actionId).length,1);
+   assert.equal(writes,before+1);
+   const corrected=await viewer.evaluate(edit=>window.__sync.patch(edit),{...cardio('edit-results'),metrics:{durationSeconds:600,rpe:7}});
+   assert.equal(corrected.items.find(i=>i.occurrenceId==='walk').cardioResult.metrics.rpe,7);
+   const strength=corrected.items.find(i=>i.exerciseId==='bench');
+   assert.deepEqual([strength.results[0].actualRpe,strength.results[1].weight,strength.results[1].weightSource],[6,103.125,'manual']);
+   assert.equal(writes,before+2);
+   console.log('PASS: mixed workout recovered cardio once and retained manual strength load through a results edit.',language);
+  }finally{await tabs.close();f=previous;program.items=items;}
+ }
+ // A broken optional readiness read must leave the start dialog intact.
+ // Server-confirmed account changes still require a reload.
+ {
+  const previous=f,items=program.items;
+  const tab=await browser.newPage({viewport:{width:320,height:740},hasTouch:true});
+  tab.on('pageerror',e=>errors.push(e.message));
+  tab.setDefaultTimeout(8000);
+  try{
+   f=await freshFixture();
+   program.items=[prescription];
+   await f.training.savePlan(client.userId,prescription);
+   const scope={viewerId:client.userId,ownerId:client.userId,self:true,today:'2027-01-02'};
+   const report={kind:'readiness',day:scope.today,id:'synthetic-report',version:1,data:{sleep:7.5,energy:6,stress:3,note:''}};
+   const valid={...scope,records:[report]};
+   const before=writes,methods=[];
+   let reply=scope;
+   await tab.route('**/api/activity*',route=>route.fulfill({status:503,json:{error:'synthetic only'}}));
+   await tab.route('**/api/wellness',route=>{
+    methods.push(route.request().method());
+    return route.fulfill({json:reply});
+   });
+   const open=async()=>{
+    await tab.goto(origin+'/?lang='+language+'&dashboard');
+    await tab.locator('.training-dashboard .workspace-heading button.primary').click();
+   };
+   await open();
+   const dialog=tab.getByRole('dialog'),retry=dialog.locator('[data-readiness-retry] button');
+   const start=dialog.locator('button.primary.wide'),pain=dialog.locator('.score-input [role=slider]');
+   assert.equal(await retry.innerText(),language==='en'?'Reload report':'טעינת הדיווח מחדש');
+   assert.equal(await start.isEnabled(),true);
+   await pain.press('End');
+   await expect.poll(()=>pain.getAttribute('aria-valuenow')).toBe('10');
+   reply={...scope,records:[{...report,data:null}]};
+   await retry.click();
+   await expect.poll(()=>methods.length).toBe(2);
+   await retry.waitFor();
+   assert.equal(await dialog.locator('[data-readiness-saved]').count(),0);
+   reply=valid;
+   await retry.click();
+   const saved=dialog.locator('[data-readiness-saved]');
+   assert.equal(await saved.innerText(),language==='en'?'Saved today · 7.5 h sleep · Energy 6/10 · Stress 3/10':'נשמר היום · 7.5 שעות שינה · אנרגיה 6/10 · עומס מורגש 3/10');
+   assert.equal(await pain.getAttribute('aria-valuenow'),'10');
+   for(reply of [{},{...valid,ownerId:'another-synthetic-owner'}]){
+    await open();
+    await dialog.locator('[data-wellness-account-changed]').waitFor();
+    await expect.poll(()=>start.isDisabled()).toBe(true);
+    assert.equal(await saved.count(),0);
+    assert.equal(await retry.count(),0);
+   }
+   assert.deepEqual(methods,Array(5).fill('GET'));
+   assert.equal(writes,before);
+   console.log('PASS: start dialog retained pain during readiness retries and blocked unverified accounts',language);
+   // The server might have committed before the response was lost. A
+   // successful but stale response must not dismiss the edited report.
+   for(const outcome of ['lost','stale','denied']){
+    const calls=[];
+    let current=valid;
+    const intercept=route=>{
+     const request=route.request();
+     calls.push(request.method());
+     if(request.method()==='GET')return route.fulfill({json:current});
+     const body=request.postDataJSON();
+     if(outcome==='lost'){
+      current={...valid,records:[{...report,version:2,data:body.data}]};
+      return route.abort('internetdisconnected');
+     }
+     if(outcome==='denied')current={...valid,ownerId:'another-synthetic-owner'};
+     return route.fulfill({json:valid});
+    };
+    await tab.route('**/api/wellness',intercept);
+    await open();
+    await dialog.locator('[data-readiness-saved] + button').click();
+    const editor=dialog.locator('form.care-form').filter({has:tab.locator('input[type=number]')});
+    const energy=editor.locator('input[type=number]').nth(1);
+    await energy.fill('9');
+    await editor.locator('button[type=submit]').click();
+    if(outcome==='lost'){
+     await saved.waitFor();
+     assert.ok((await saved.innerText()).includes(language==='en'?'Energy 9/10':'אנרגיה 9/10'));
+     assert.equal(await editor.count(),0);
+     await expect.poll(()=>start.isEnabled()).toBe(true);
+    }else if(outcome==='stale'){
+     const alert=await editor.getByRole('alert').innerText();
+     assert.ok(alert.includes(language==='en'?'couldn’t confirm':'לא ניתן לאשר'));
+     assert.equal(await energy.inputValue(),'9');
+     assert.equal(await start.isDisabled(),true);
+    }else{
+     await dialog.locator('[data-wellness-account-changed]').waitFor();
+     assert.equal(await editor.count(),0);
+     await expect.poll(()=>start.isDisabled()).toBe(true);
+    }
+    assert.deepEqual(calls,['GET','POST','GET']);
+    assert.equal(writes,before);
+    await tab.unroute('**/api/wellness',intercept);
+    console.log('PASS: pre-workout readiness save checked once',outcome,language);
+   }
+  }finally{await tab.close();f=previous;program.items=items;}
+ }
+ // Count real sets and cardio activities consistently on both sides of a save.
+ for(const mixed of [false,true]){
+  const previous=f,items=program.items;
+  const tab=await browser.newPage({viewport:{width:390,height:844},hasTouch:true});
+  tab.on('pageerror',e=>errors.push(e.message));
+  try{
+   f=await freshFixture();
+   const walk={...defaultPrescription('cardio:walking'),occurrenceId:'walk'};
+   program.items=mixed?[prescription,walk]:[walk];
+   for(const item of program.items)await f.training.savePlan(client.userId,item);
+   const dashboard=origin+'/?lang='+language+'&dashboard';
+   // StartDialog loads the optional readiness panel. The default empty
+   // JSON response lacks its required records array and account scope.
+   await tab.route('**/api/wellness',route=>route.fulfill({json:{
+    viewerId:client.userId,ownerId:client.userId,self:true,today:'2027-01-02',records:[],
+    canNutrition:false,canPlan:false,canReturn:false,summary:null,nutritionShared:false,
+   }}));
+   await tab.route('**/api/activity*',route=>route.fulfill({status:503,json:{error:'synthetic only'}}));
+   await tab.goto(dashboard);
+   await tab.locator('.training-dashboard .workspace-heading button.primary').click({timeout:8000});
+   const plan=tab.locator('[data-cardio-plan]');
+   assert.equal(await plan.innerText({timeout:8000}),language==='he'?(mixed?'3 סטים · פעילות אירובית אחת':'פעילות אירובית אחת'):(mixed?'3 sets · 1 cardio activity':'1 cardio activity'));
+   await tab.goto('about:blank');
+   let active=await f.training.start(client.userId,{requestId:randomUUID(),before:0});
+   const save=async edit=>{active=await f.training.patch(client.userId,{id:active.id,version:active.version,...edit});};
+   if(mixed)for(let setIndex=0;setIndex<3;setIndex++)await save({action:'set',exerciseId:'bench',occurrenceId:prescription.occurrenceId,setIndex,amount:8,weight:100,weightSource:'manual',targetRpe:8,actualRpe:6,done:true});
+   const cardio=command=>({action:'cardio',command,actionId:randomUUID(),exerciseId:walk.exerciseId,occurrenceId:walk.occurrenceId});
+   await save(cardio('start'));
+   if(mixed)await save(cardio('pause'));else await save({...cardio('finish'),metrics:{durationSeconds:600,rpe:6.5}});
+   assert.equal(active.plannedSets,mixed?3:0);
+   const label=(language==='he'?'פעילויות אירובי שהושלמו':'Cardio completed')+' · '+(mixed?'0/1':'1/1');
+   await tab.goto(dashboard);
+   assert.ok((await tab.locator('.resume-banner p').innerText({timeout:8000})).includes(label));
+   await tab.goto(origin+'/?lang='+language);
+   await tab.waitForFunction(id=>window.__sync?.feed.active?.id===id&&!window.__sync.busy,active.id);
+   assert.ok((await tab.locator('.workout-summary').innerText({timeout:8000})).includes(label));
+   await tab.locator('#workout-finish-card .primary').click({timeout:8000});
+   const summary=tab.getByRole('dialog').locator('.finish-summary');
+   assert.ok((await summary.locator('[data-cardio-progress]').innerText({timeout:5000})).includes(label));
+   assert.equal(await summary.locator('[data-incomplete-cardio]').count(),Number(mixed));
+   assert.equal(await summary.locator('.workout-finish-stats bdi').count(),Number(mixed));
+   assert.equal(await summary.locator('.finish-set-details').count(),Number(mixed));
+   await tab.goto('about:blank');
+   await save({action:'finish',after:0});
+   await tab.goto(dashboard);
+   await tab.waitForFunction(id=>window.__sync?.feed.history[0]?.id===id,active.id);
+   if(mixed)assert.ok((await tab.locator('.dashboard-last').innerText({timeout:8000})).includes(label));
+   else assert.equal((await tab.locator('.last-session-number').textContent({timeout:8000})).trim(),language==='he'?'1פעילויות אירובי שהושלמו':'1Cardio activities completed');
+   console.log('PASS: cardio counts from plan through resume, finish and dashboard',mixed?'mixed':'cardio only',language);
+  }catch(error){
+   console.error('Synthetic cardio screen',language,mixed,errors,await tab.locator('body').innerText({timeout:2000}).catch(()=>''));throw error;
+  }finally{await tab.close();f=previous;program.items=items;}
+ }
+ // A stale tab can advance the workout revision before a queued RPE
+ // correction, even when it only edits a different exercise.
+ for(const change of ['reorder','autosave']){
+  const previous=f,items=program.items;
+  const tabs=await browser.newContext({viewport:{width:320,height:680},hasTouch:true});
+  try{
+   f=await freshFixture();
+   program.items=[prescription,{...defaultPrescription('goblet'),occurrenceId:'extra',sets:2,reps:8,weight:12,targetRpe:8}];
+   for(const item of program.items)await f.training.savePlan(client.userId,item);
+   const workout=await f.training.start(client.userId,{requestId:randomUUID(),before:0});
+   const first={action:'set',exerciseId:'bench',occurrenceId:prescription.occurrenceId,setIndex:0,done:true,
+    amount:8,weight:100,weightSource:'manual',targetRpe:8,actualRpe:6,autoNextLoad:true,step:0};
+   const active=await f.training.patch(client.userId,{...first,id:workout.id,version:workout.version});
+   assert.equal(active.items[0].results[1].weight,105);
+   const editor=await tabs.newPage(),viewer=await tabs.newPage();
+   for(const tab of [editor,viewer]){
+    tab.on('pageerror',e=>errors.push(e.message));
+    await tab.goto(origin+'/?lang='+language);
+    await tab.waitForFunction(id=>window.__sync?.feed.active?.id===id&&!window.__sync.busy,active.id);
+   }
+   const before=writes;
+   await editor.evaluate(()=>window.dispatchEvent(new Event('offline')));
+   await editor.waitForFunction(()=>window.__sync.offline);
+   await editor.evaluate(edit=>window.__sync.patch(edit),{...first,actualRpe:9});
+   await editor.waitForFunction(()=>window.__sync.queuedSets.length===1&&!window.__sync.busy);
+   await editor.close();
+   assert.equal(await viewer.evaluate(()=>window.__sync.queuedSets.length),0);
+   if(change==='autosave'){
+    const other=viewer.locator('.session-exercise').nth(1);
+    const toggle=other.locator('.exercise-disclosure-toggle');
+    if(await toggle.getAttribute('aria-expanded')==='false')await toggle.click();
+    const weight=other.locator('.set-line .smart-set-fields input:not([type=range])').first();
+    await weight.fill('32.625');await weight.blur();
+    await viewer.waitForFunction(()=>window.__sync.queuedSets.length===1&&!window.__sync.busy,null,{timeout:8000});
+    assert.equal(writes,before);
+    await viewer.evaluate(()=>window.__sync.refresh());
+    await viewer.waitForFunction(()=>!window.__sync.busy&&!window.__sync.queuedSets.length&&
+     window.__sync.feed.active.items[1].results[0].weight===32.625,null,{timeout:10000});
+    await viewer.reload();
+    await viewer.waitForFunction(id=>window.__sync?.feed.active?.id===id&&!window.__sync.busy,active.id);
+    const saved=await viewer.evaluate(()=>window.__sync.feed.active);
+    const [source,next]=saved.items[0].results,edited=saved.items[1].results[0];
+    assert.deepEqual([writes-before,saved.version,saved.completedSets,source.actualRpe,next.weight,next.weightSource,
+     edited.weight,edited.weightSource,edited.done],[2,active.version+2,1,9,97.5,'automatic',32.625,'manual',false]);
+    console.log('PASS: stale autosave resumed after offline RPE correction and preserved both loads after reload.',language);
+    continue;
+   }
+   const move=viewer.getByRole('button',{name:language==='he'?'דחיית התרגיל':'Move later',exact:true}).first();
+   await move.click({timeout:5000});
+   const review=viewer.locator('.session-flexibility [data-review-exercise]');
+   await review.waitFor({timeout:5000});
+   assert.equal(writes,before);
+   await review.click();
+   await viewer.waitForFunction(()=>!window.__sync.busy&&!window.__sync.queuedSets.length&&
+    window.__sync.feed.active.items[0].results[0].actualRpe===9,null,{timeout:8000});
+   assert.equal(await viewer.evaluate(()=>window.__sync.feed.active.items[0].results[1].weight),97.5);
+   assert.equal(writes,before+1);
+   await move.click({timeout:5000});
+   await viewer.waitForFunction(()=>!window.__sync.busy&&window.__sync.feed.active.items[1].exerciseId==='bench',null,{timeout:5000});
+   await viewer.reload();
+   await viewer.waitForFunction(id=>window.__sync?.feed.active?.id===id&&!window.__sync.busy,active.id);
+   const saved=await viewer.evaluate(()=>window.__sync.feed.active);
+   const [source,next]=saved.items[1].results;
+   assert.deepEqual([writes-before,saved.version,saved.completedSets,source.actualRpe,next.weight,next.weightSource],
+    [2,active.version+2,1,9,97.5,'automatic']);
+   console.log('PASS: stale reorder waited for the offline RPE correction and preserved 97.5 kg after reload.',language);
+  }finally{await tabs.close();f=previous;program.items=items;}
+ }
  // Lose the second response with one or both exercises still pending.
  for(const total of [3,4]){
   const prior=(await f.training.feed(client.userId)).active;
@@ -2319,7 +3119,7 @@ try{
   if(later?await toggle.isVisible():await toggle.getAttribute('aria-expanded')==='false')await toggle.tap();
   const other=fields(draftRow).first();
   await other.fill(String(manualKg));await other.blur();
-  await page.waitForFunction(async({position,index,manualKg})=>{
+  await waitForDraft(page,async({position,index,manualKg})=>{
    const {ownerId,active}=window.__sync.feed;
    return (await window.__drafts(ownerId,active.id)).some(d=>d.occurrenceId===active.items[position].occurrenceId&&d.setIndex===index&&d.fields.weight===manualKg);
   },{position,index,manualKg});
@@ -2688,7 +3488,7 @@ try{
     assert.equal(writes,before);
    };
    await field.fill(prefix);
-   await entry.waitForFunction(async({setIndex,flag})=>{
+   await waitForDraft(entry,async({setIndex,flag})=>{
     const {ownerId,active}=window.__sync.feed;
     return (await window.__drafts(ownerId,active.id)).some(d=>d.setIndex===setIndex&&d[flag]);
    },{setIndex:open?1:0,flag:index===0?'reviewWeight':index===1?'reviewAmount':'reviewActual'},{timeout:5000});
@@ -2779,7 +3579,7 @@ try{
     const {ownerId,active}=window.__sync.feed;
     return (await window.__drafts(ownerId,active.id)).some(d=>d.setIndex===1&&d[key]);
    };
-   await entry.waitForFunction(pending,flag,{timeout:5000});
+   await waitForDraft(entry,pending,flag,{timeout:5000});
    assert.ok(await field.evaluate(el=>el===document.activeElement));
    await device.setOffline(false);
    await entry.waitForFunction(()=>!window.__sync.offline&&!window.__sync.busy,null,{timeout:5000});
@@ -2809,17 +3609,28 @@ try{
    await device.setOffline(true);
    await entry.waitForFunction(()=>window.__sync.offline);
    await actual.fill('9');
-   await entry.waitForFunction(async()=>{
+   const prefixRevision=await waitForDraft(entry,async()=>{
     const {ownerId,active}=window.__sync.feed;
-    return (await window.__drafts(ownerId,active.id)).some(d=>d.setIndex===1&&d.reviewActual);
+    const prefix=(await window.__drafts(ownerId,active.id)).find(d=>d.setIndex===1&&d.reviewActual&&d.fields.actualRpe===9);
+    return prefix?.revision;
    },null,{timeout:5000});
+   assert.ok(await actual.evaluate(el=>el===document.activeElement),correction);
    if(!mounted)await entry.goto('about:blank');
    const current=(await f.training.feed(client.userId)).active;
    await f.training.patch(client.userId,{id:current.id,version:current.version,action:'set',exerciseId,occurrenceId,
     setIndex:1,amount:7,weight:96.375,weightSource:'manual',actualRpe:same?9:9.5,done:true,painDuring:3});
    await device.setOffline(false);
    if(!mounted)await entry.goto(origin+'/?guide&lang='+language);
-   await entry.waitForFunction(()=>window.__sync?.feed.active?.completedSets===2&&!window.__sync.busy,null,{timeout:6000});
+   await entry.waitForFunction(id=>window.__sync?.feed.active?.id===id&&window.__sync.feed.active.completedSets===2&&!window.__sync.busy,workout.id,{timeout:6000});
+   // The feed can render the server value before SetLine applies the local
+   // revision. Check recovery separately, then observe a full debounce window.
+   const revisions=await entry.evaluate(async()=>{
+    const c=window.__sync,{active,ownerId}=c.feed;
+    const disk=(await window.__drafts(ownerId,active.id)).find(d=>d.setIndex===1);
+    return [disk?.revision,c.recoverSetDraft(active.items[0],1)?.revision];
+   });
+   assert.deepEqual(revisions,same?[undefined,undefined]:[prefixRevision,prefixRevision],correction+' draft on disk and in controller');
+   if(!same)await second.locator('.unsaved-note').waitFor({state:'visible',timeout:5000});
    await entry.waitForTimeout(1400);
    assert.equal(writes,before);
    assert.deepEqual(await inputs.evaluateAll(els=>els.map(el=>el.value)),['96.375','7','8','9']);
@@ -2833,7 +3644,7 @@ try{
     await second.locator('.set-save').tap({timeout:5000});
     await entry.waitForFunction(()=>window.__sync?.feed.active?.items[0].results[1].actualRpe===8.5&&!window.__sync.busy,null,{timeout:5000});
    }
-   await entry.waitForFunction(async()=>{
+   await waitForDraft(entry,async()=>{
     const {ownerId,active}=window.__sync.feed;
     return !window.__workoutDirty&&!(await window.__drafts(ownerId,active.id)).some(d=>d.setIndex===1);
    },null,{timeout:5000});
@@ -2850,7 +3661,7 @@ try{
    const target=correction==='local target',manual=correction==='local manual';
    const field=second.locator('.smart-set-fields input:not([type=range])').nth(target?2:1);
    await field.fill(target?'6':'10');
-   await entry.waitForFunction(async flag=>{
+   await waitForDraft(entry,async flag=>{
     const {ownerId,active}=window.__sync.feed;
     return (await window.__drafts(ownerId,active.id)).some(d=>d.setIndex===1&&d[flag]);
    },target?'reviewTarget':'reviewAmount');
@@ -2898,7 +3709,7 @@ try{
   if(correction==='remote manual'||remotePain||remoteEffort||completed||autoConflict){
    // An independent device corrects the source, optionally choosing a manual load,
    // while this browser holds an unreported preview in IndexedDB.
-   await entry.waitForFunction(async flag=>{
+   await waitForDraft(entry,async flag=>{
     const {ownerId,active}=window.__sync.feed;
     return (await window.__drafts(ownerId,active.id)).some(d=>d.setIndex===1&&d.fields.amount===10&&d.fields.weightSource==='automatic'&&(!flag||d[flag]));
    },typedReps?'reviewAmount':typedTarget?'reviewTarget':null);
@@ -2975,7 +3786,7 @@ try{
    await second.locator('.set-save').tap();
    await entry.waitForFunction(()=>window.__sync.feed.active.items[0].results[1].amount===10&&
     window.__sync.feed.active.completedSets===2&&!window.__sync.busy);
-   if(completed)await entry.waitForFunction(async()=>{
+   if(completed)await waitForDraft(entry,async()=>{
     const {ownerId,active}=window.__sync.feed;
     return !window.__workoutDirty&&!(await window.__drafts(ownerId,active.id)).some(d=>d.setIndex===1);
    },null,{timeout:5000});
@@ -3184,7 +3995,7 @@ try{
   await third.locator('.smart-set-options > summary').tap();
   await third.locator('.smart-set-options [role=combobox]').first().tap();
   await entry.getByRole('option',{name:'4',exact:true}).tap();
-  await entry.waitForFunction(async()=>{
+  await waitForDraft(entry,async()=>{
    const {ownerId,active}=window.__sync.feed;
    return (await window.__drafts(ownerId,active.id)).some(d=>d.setIndex===2&&d.fields.painDuring===4);
   });
@@ -3209,7 +4020,7 @@ try{
   await entry.waitForTimeout(1400);
   assert.equal(writes,before,'first digit must stay local');
   assert.ok(await target.evaluate(el=>el===document.activeElement));
-  await entry.waitForFunction(async()=>{
+  await waitForDraft(entry,async()=>{
    const {ownerId,active}=window.__sync.feed;
    return (await window.__drafts(ownerId,active.id)).some(d=>d.setIndex===0&&d.reviewTarget&&d.fields.targetRpe===7);
   });

@@ -8,7 +8,7 @@ async function transaction<T>(action:(store:IDBObjectStore,done:(result:T)=>void
  const db=await database();return new Promise<T>((resolve,reject)=>{const tx=db.transaction(table,'readwrite');let value:T;tx.oncomplete=()=>resolve(value);tx.onabort=tx.onerror=()=>reject(tx.error??new Error('Offline storage transaction failed'));action(tx.objectStore(table),result=>{value=result;});});
 }
 /** No overwrite across tabs: one immutable queued action per exercise occurrence and set. */
-export async function queueWorkoutSet(q:QueuedSet){
+export async function queueWorkoutSet(q:QueuedSet,prepare?:(entries:QueuedSet[])=>QueuedSet){
  if(!validQueuedSet(q))throw new Error('Invalid queued set');
  // A different tab may have appended a set since this tab prepared its
  // record. Read and append in one transaction, including without Web Locks.
@@ -17,8 +17,14 @@ export async function queueWorkoutSet(q:QueuedSet){
   request.onsuccess=()=>{
    const entries:QueuedSet[]=request.result;
    if(entries.some(entry=>entry.key===q.key)){done(false);return;}
-   const createdAt=queuedSetTime(q.ownerId,q.sessionId,entries,q.createdAt);
-   store.add({...q,createdAt});
+   // The same snapshot must determine replay order and the evidence for
+   // any earlier shared target, even when two tabs have no Web Locks.
+   let record=q;
+   try{if(prepare)record=prepare(entries.filter(validQueuedSet));}
+   catch{store.transaction.abort();return;}
+   if(!validQueuedSet(record)||record.key!==q.key){store.transaction.abort();return;}
+   const createdAt=queuedSetTime(q.ownerId,q.sessionId,entries,record.createdAt);
+   store.add({...record,createdAt});
    done(true);
   };
  });
