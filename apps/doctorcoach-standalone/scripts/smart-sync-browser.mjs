@@ -2239,6 +2239,49 @@ try{
   await tabs.close();
   console.log('PASS: finish receipt verified without a second write.',lost?'lost':'different',language);
  }
+ // A scale switch commits, but the reply contradicts the manual next load.
+ // Keep the prior confirmation until an independent read resolves the change.
+ {
+  const prior=(await f.training.feed(client.userId)).active;
+  if(prior)await f.training.patch(client.userId,{id:prior.id,version:prior.version,action:'cancel'});
+  let active=await f.training.start(client.userId,{requestId:randomUUID(),before:0});
+  const set={id:active.id,action:'set',exerciseId:'bench',occurrenceId:active.items[0].occurrenceId,amount:8,weightSource:'manual',targetRpe:8};
+  active=await f.training.patch(client.userId,{...set,version:active.version,setIndex:0,done:true,weight:100,actualRpe:6});
+  active=await f.training.patch(client.userId,{...set,version:active.version,setIndex:1,done:false,weight:103.125,actualRpe:null});
+  const tabs=await browser.newContext({viewport:{width:320,height:680},hasTouch:true});
+  const viewer=await tabs.newPage();
+  viewer.on('pageerror',e=>errors.push(e.message));
+  await viewer.goto(origin+'/?lang='+language);
+  await viewer.waitForFunction(id=>window.__sync?.feed.active?.id===id&&!window.__sync.busy,active.id);
+  const settings=viewer.locator('.workout-exercise-settings').first();
+  const selectScale=async name=>{
+   if(!await settings.evaluate(d=>d.open))await settings.locator('summary').first().click();
+   await settings.locator('button.service-select').filter({hasText:/RPE|RIR/}).click({timeout:5000});
+   await viewer.getByRole('option',{name}).click({timeout:5000});
+  };
+  const initialWrites=writes;
+  await viewer.route('**/api/training',async route=>{
+   const response=await route.fetch();
+   const body=await response.json();
+   body.session.items[0].results[1].weight=105;
+   await route.fulfill({response,json:body});
+  },{times:1});
+  await selectScale(/RIR/);
+  await viewer.waitForFunction(()=>!window.__sync.busy&&window.__sync.notice?.includes('לא התקבל אישור'),null,{timeout:5000});
+  assert.deepEqual(await viewer.evaluate(()=>window.__sync.feed.active.items),JSON.parse(JSON.stringify(active.items)));
+  await viewer.reload();
+  await viewer.waitForFunction(v=>window.__sync?.feed.active?.version===v&&!window.__sync.busy,active.version+1);
+  assert.equal(await viewer.evaluate(()=>window.__sync.feed.active.items[0].effortScale),'rir');
+  assert.equal(writes,initialWrites+1,'refresh must not resend the scale switch');
+  await selectScale(/RPE/);
+  await viewer.waitForFunction(()=>window.__sync.feed.active.items[0].effortScale==='rpe'&&!window.__sync.busy,null,{timeout:5000});
+  const saved=await viewer.evaluate(()=>window.__sync.feed.active);
+  assert.equal(saved.version,active.version+2);
+  assert.deepEqual(saved.items[0].results,JSON.parse(JSON.stringify(active.items[0].results)));
+  assert.equal(writes,initialWrites+2);
+  await tabs.close();
+  console.log('PASS: effort scale switch preserves manual load and actual effort after a conflicting response.',language);
+ }
  // A historical correction can commit before the connection drops. A retry
  // returns the latest workout, which may contain a newer edit to the same set.
  {

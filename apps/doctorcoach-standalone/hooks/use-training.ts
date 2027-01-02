@@ -1221,6 +1221,16 @@ export function useTraining() {
         throw error;
       });
       const receipt=result.session;
+      // Switching RPE/RIR changes only the display scale of one occurrence.
+      // Preserve canonical RPE values and any manual load for the next set.
+      if(action.action==='effortScale'){
+        const scale=action.effortScale;
+        if(!affected||(scale!=='rpe'&&scale!=='rir')||receipt?.status!=='active'||receipt.version!==session.version+1){
+          throw unconfirmedWorkout();
+        }
+        const items:SessionExercise[]=session.items.map(row=>row===affected?{...row,effortScale:scale}:row);
+        if(!sameWorkoutSets({...session,items},receipt))throw unconfirmedWorkout();
+      }
       // A warm-up write can only change its own report. Keep the confirmed
       // effort, manual loads and pain hold until the server agrees.
       if(action.action==='warmupSet'&&(receipt?.status!=='active'||receipt.version!==session.version+1||

@@ -5738,3 +5738,50 @@ for(const action of ['correction','followup'])for(const variant of [
   assert.equal(view().feed.stats.total,1);
  });
 }
+
+for(const scale of ['rir','rpe'])for(const variant of [
+ 'valid','wrong scale','both occurrences','changed weight','lost manual choice','changed RPE','changed target',
+ 'lost pain','cancelled','completed','same revision','skipped revision'
+]){
+ test('effort scale reply · '+scale+' · '+variant,async()=>{
+  const item={...training.defaultPrescription('bench'),occurrenceId:'slot',sets:2,reps:8,targetRpe:8,
+   targetRpes:[8,7.5],effortScale:scale==='rir'?'rpe':'rir',
+   results:[{done:true,weight:100,amount:8,weightSource:'manual',actualRpe:6,painDuring:2},
+    {done:false,weight:103.125,amount:8,weightSource:'manual',actualRpe:null}]};
+  const other={...structuredClone(item),occurrenceId:'other'};
+  const active={id:randomUUID(),planMode:'self',status:'active',version:3,items:[item,other],plannedSets:4,completedSets:2,
+   startedAt:'2026-12-01T10:00:00Z',finishedAt:null,before:0,after:null};
+  const reply=structuredClone(active);
+  reply.version++;
+  reply.items[0].effortScale=scale;
+  if(variant==='wrong scale')reply.items[0].effortScale=item.effortScale;
+  if(variant==='both occurrences')reply.items[1].effortScale=scale;
+  if(variant==='changed weight')reply.items[0].results[1].weight=105;
+  if(variant==='lost manual choice')reply.items[0].results[1].weightSource='automatic';
+  if(variant==='changed RPE')reply.items[0].results[0].actualRpe=8;
+  if(variant==='changed target')reply.items[0].targetRpes[1]=8;
+  if(variant==='lost pain')delete reply.items[0].results[0].painDuring;
+  if(variant==='completed'||variant==='cancelled'){
+   reply.status=variant;reply.finishedAt='2026-12-01T10:30:00Z';
+   if(variant==='completed')reply.after=0;
+  }
+  if(variant==='same revision'){reply.version--;reply.items[0].effortScale=item.effortScale;}
+  if(variant==='skipped revision')reply.version++;
+  const requests=[];
+  const view=mount({fetch:async(url,init)=>{
+   if(url==='/api/training/bootstrap')return Response.json({
+    program:{items:active.items,access:{canStart:true},workoutPreference:{mode:'fixed',version:0}},
+    feed:{ownerId:'owner',active,history:[],stats:{sets:0,week:0,total:0}},logs:[],favorites:[]});
+   requests.push(JSON.parse(init.body));
+   return Response.json({session:reply});
+  }},device());
+  assert.equal(await view().refresh(),true);
+  const change={action:'effortScale',exerciseId:'bench',occurrenceId:'slot',effortScale:scale};
+  const result=await view().patch(change);
+  assert.deepEqual(requests,[{id:active.id,version:active.version,...change}]);
+  assert.deepEqual(view().feed.active,variant==='valid'?reply:active);
+  assert.deepEqual(result,variant==='valid'?reply:null);
+  assert.equal(view().feed.history.length,0);
+  assert.equal(view().feed.stats.total,0);
+ });
+}
